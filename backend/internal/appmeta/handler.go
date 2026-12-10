@@ -1,0 +1,437 @@
+package appmeta
+
+import (
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/roomcare/backend/internal/httpx"
+)
+
+type Handler struct {
+	db         *pgxpool.Pool
+	adminToken string
+}
+
+func NewHandler(db *pgxpool.Pool, adminToken string) *Handler {
+	return &Handler{
+		db:         db,
+		adminToken: strings.TrimSpace(adminToken),
+	}
+}
+
+type AppVersionResponse struct {
+	UpdateAvailable   bool   `json:"update_available"`
+	LatestVersionCode int    `json:"latest_version_code"`
+	LatestVersionName string `json:"latest_version_name"`
+	DownloadURL       string `json:"download_url"`
+	SHA256            string `json:"sha256"`
+	ReleaseNotes      string `json:"release_notes"`
+	IsMandatory       bool   `json:"is_mandatory"`
+}
+
+type ReleaseDto struct {
+	ID           string `json:"id"`
+	VersionCode  int    `json:"version_code"`
+	VersionName  string `json:"version_name"`
+	DownloadURL  string `json:"download_url"`
+	SHA256       string `json:"sha256"`
+	ReleaseNotes string `json:"release_notes"`
+	IsMandatory  bool   `json:"is_mandatory"`
+	IsActive     bool   `json:"is_active"`
+	CreatedAt    string `json:"created_at"`
+}
+
+type TelemetryRequest struct {
+	InstallID      string `json:"install_id"`
+	EventType      string `json:"event_type"`
+	AppVersionCode int    `json:"app_version_code"`
+	AppVersionName string `json:"app_version_name"`
+	DeviceModel    string `json:"device_model"`
+	OSVersion      string `json:"os_version"`
+	Locale         string `json:"locale"`
+	Detail         string `json:"detail"`
+}
+
+type UpsertReleaseRequest struct {
+	VersionCode  int    `json:"version_code"`
+	VersionName  string `json:"version_name"`
+	DownloadURL  string `json:"download_url"`
+	SHA256       string `json:"sha256"`
+	ReleaseNotes string `json:"release_notes"`
+	IsMandatory  bool   `json:"is_mandatory"`
+	IsActive     bool   `json:"is_active"`
+}
+
+type VersionCount struct {
+	VersionCode int    `json:"version_code"`
+	VersionName string `json:"version_name"`
+	Count       int    `json:"count"`
+}
+
+type DeviceCount struct {
+	DeviceModel string `json:"device_model"`
+	OSVersion   string `json:"os_version"`
+	Count       int    `json:"count"`
+}
+
+type ErrorEventItem struct {
+	VersionCode int    `json:"version_code"`
+	Detail      string `json:"detail"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type OverviewStats struct {
+	TotalInstalls    int              `json:"total_installs"`
+	DAU24h           int              `json:"dau_24h"`
+	MAU30d           int              `json:"mau_30d"`
+	APKDownloads     int              `json:"apk_downloads"`
+	Errors7d         int              `json:"errors_7d"`
+	VersionBreakdown []VersionCount   `json:"version_breakdown"`
+	DeviceBreakdown  []DeviceCount    `json:"device_breakdown"`
+	RecentErrors     []ErrorEventItem `json:"recent_errors"`
+}
+
+func IsValidEventType(eventType string) bool {
+	switch eventType {
+	case "install", "app_open", "download_apk", "update_started", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidateTelemetryRequest(req *TelemetryRequest) string {
+	req.InstallID = strings.TrimSpace(req.InstallID)
+	req.EventType = strings.TrimSpace(req.EventType)
+	req.AppVersionName = strings.TrimSpace(req.AppVersionName)
+	req.DeviceModel = truncateRunes(strings.TrimSpace(req.DeviceModel), 80)
+	req.OSVersion = truncateRunes(strings.TrimSpace(req.OSVersion), 40)
+	req.Locale = truncateRunes(strings.TrimSpace(req.Locale), 20)
+	if req.Locale == "" {
+		req.Locale = "vi-VN"
+	}
+	req.Detail = truncateRunes(strings.TrimSpace(req.Detail), 240)
+
+	if len(req.InstallID) != 36 {
+		return "install_id phải là UUID hợp lệ"
+	}
+	if !IsValidEventType(req.EventType) {
+		return "event_type không hợp lệ"
+	}
+	if req.AppVersionCode <= 0 || req.AppVersionName == "" {
+		return "Thiếu thông tin phiên bản ứng dụng"
+	}
+	return ""
+}
+
+func ValidateReleaseRequest(req *UpsertReleaseRequest) string {
+	req.VersionName = strings.TrimSpace(req.VersionName)
+	req.DownloadURL = strings.TrimSpace(req.DownloadURL)
+	req.SHA256 = strings.ToLower(strings.TrimSpace(req.SHA256))
+	req.ReleaseNotes = strings.TrimSpace(req.ReleaseNotes)
+
+	if req.VersionCode <= 0 || req.VersionName == "" {
+		return "version_code phải > 0 và version_name không được trống"
+	}
+	lowerURL := strings.ToLower(req.DownloadURL)
+	if !strings.HasPrefix(lowerURL, "https://") && !strings.HasPrefix(lowerURL, "http://") {
+		return "download_url phải bắt đầu bằng https:// hoặc http://"
+	}
+	if req.SHA256 != "" && len(req.SHA256) != 64 {
+		return "sha256 phải đủ 64 ký tự hex hoặc để trống"
+	}
+	return ""
+}
+
+func IsUpdateAvailable(latestCode, currentCode int) bool {
+	return latestCode > currentCode
+}
+
+func (h *Handler) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if len(h.adminToken) < 16 {
+			httpx.WriteError(w, http.StatusServiceUnavailable, "ADMIN_NOT_CONFIGURED", "Máy chủ chưa cấu hình ADMIN_TOKEN (>= 16 ký tự)")
+			return
+		}
+		candidate := strings.TrimSpace(r.Header.Get("X-Admin-Token"))
+		if candidate == "" {
+			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
+			if strings.HasPrefix(authHeader, "Bearer ") {
+				candidate = strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
+			}
+		}
+		if subtle.ConstantTimeCompare([]byte(candidate), []byte(h.adminToken)) != 1 {
+			httpx.WriteError(w, http.StatusUnauthorized, "ADMIN_UNAUTHORIZED", "Mã quản trị không hợp lệ")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *Handler) CheckAppVersion(w http.ResponseWriter, r *http.Request) {
+	currentCode, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("current_code")))
+
+	if h.db == nil {
+		httpx.WriteJSON(w, http.StatusOK, AppVersionResponse{
+			UpdateAvailable:   false,
+			LatestVersionCode: currentCode,
+		})
+		return
+	}
+
+	var resp AppVersionResponse
+	err := h.db.QueryRow(r.Context(), `
+		SELECT version_code, version_name, download_url, sha256, release_notes, is_mandatory
+		FROM app_releases
+		WHERE is_active = TRUE
+		ORDER BY version_code DESC
+		LIMIT 1
+	`).Scan(&resp.LatestVersionCode, &resp.LatestVersionName, &resp.DownloadURL, &resp.SHA256, &resp.ReleaseNotes, &resp.IsMandatory)
+
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.WriteJSON(w, http.StatusOK, AppVersionResponse{
+			UpdateAvailable:   false,
+			LatestVersionCode: currentCode,
+		})
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể kiểm tra phiên bản ứng dụng")
+		return
+	}
+
+	resp.UpdateAvailable = IsUpdateAvailable(resp.LatestVersionCode, currentCode)
+	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
+	var req TelemetryRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Dữ liệu JSON không hợp lệ")
+		return
+	}
+	if msg := ValidateTelemetryRequest(&req); msg != "" {
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", msg)
+		return
+	}
+
+	tx, err := h.db.Begin(r.Context())
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Lỗi khởi tạo giao dịch")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	_, err = tx.Exec(r.Context(), `
+		INSERT INTO app_installs (install_id, app_version_code, app_version_name, device_model, os_version, locale)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (install_id) DO UPDATE SET
+			app_version_code = EXCLUDED.app_version_code,
+			app_version_name = EXCLUDED.app_version_name,
+			device_model = CASE WHEN EXCLUDED.device_model <> '' THEN EXCLUDED.device_model ELSE app_installs.device_model END,
+			os_version = CASE WHEN EXCLUDED.os_version <> '' THEN EXCLUDED.os_version ELSE app_installs.os_version END,
+			last_seen_at = NOW(),
+			launch_count = app_installs.launch_count + CASE WHEN $7 = 'app_open' THEN 1 ELSE 0 END
+	`, req.InstallID, req.AppVersionCode, req.AppVersionName, req.DeviceModel, req.OSVersion, req.Locale, req.EventType)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể ghi nhận thiết bị")
+		return
+	}
+
+	_, err = tx.Exec(r.Context(), `
+		INSERT INTO app_events (install_id, event_type, app_version_code, detail)
+		VALUES ($1, $2, $3, $4)
+	`, req.InstallID, req.EventType, req.AppVersionCode, req.Detail)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể ghi nhận sự kiện")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể lưu telemetry")
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{"status": "recorded"})
+}
+
+func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
+	stats := OverviewStats{
+		VersionBreakdown: make([]VersionCount, 0),
+		DeviceBreakdown:  make([]DeviceCount, 0),
+		RecentErrors:     make([]ErrorEventItem, 0),
+	}
+
+	err := h.db.QueryRow(r.Context(), `
+		SELECT
+			COUNT(*),
+			COUNT(*) FILTER (WHERE last_seen_at >= NOW() - INTERVAL '24 hours'),
+			COUNT(*) FILTER (WHERE last_seen_at >= NOW() - INTERVAL '30 days')
+		FROM app_installs
+	`).Scan(&stats.TotalInstalls, &stats.DAU24h, &stats.MAU30d)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể đọc thống kê cài đặt")
+		return
+	}
+
+	err = h.db.QueryRow(r.Context(), `
+		SELECT
+			COUNT(*) FILTER (WHERE event_type = 'download_apk'),
+			COUNT(*) FILTER (WHERE event_type = 'error' AND created_at >= NOW() - INTERVAL '7 days')
+		FROM app_events
+	`).Scan(&stats.APKDownloads, &stats.Errors7d)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể đọc thống kê sự kiện")
+		return
+	}
+
+	vRows, err := h.db.Query(r.Context(), `
+		SELECT app_version_code, app_version_name, COUNT(*)
+		FROM app_installs
+		GROUP BY app_version_code, app_version_name
+		ORDER BY app_version_code DESC
+		LIMIT 10
+	`)
+	if err == nil {
+		defer vRows.Close()
+		for vRows.Next() {
+			var v VersionCount
+			if vRows.Scan(&v.VersionCode, &v.VersionName, &v.Count) == nil {
+				stats.VersionBreakdown = append(stats.VersionBreakdown, v)
+			}
+		}
+	}
+
+	dRows, err := h.db.Query(r.Context(), `
+		SELECT device_model, os_version, COUNT(*)
+		FROM app_installs
+		WHERE device_model <> ''
+		GROUP BY device_model, os_version
+		ORDER BY COUNT(*) DESC
+		LIMIT 10
+	`)
+	if err == nil {
+		defer dRows.Close()
+		for dRows.Next() {
+			var d DeviceCount
+			if dRows.Scan(&d.DeviceModel, &d.OSVersion, &d.Count) == nil {
+				stats.DeviceBreakdown = append(stats.DeviceBreakdown, d)
+			}
+		}
+	}
+
+	eRows, err := h.db.Query(r.Context(), `
+		SELECT app_version_code, detail, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM app_events
+		WHERE event_type = 'error'
+		ORDER BY created_at DESC
+		LIMIT 15
+	`)
+	if err == nil {
+		defer eRows.Close()
+		for eRows.Next() {
+			var item ErrorEventItem
+			if eRows.Scan(&item.VersionCode, &item.Detail, &item.CreatedAt) == nil {
+				stats.RecentErrors = append(stats.RecentErrors, item)
+			}
+		}
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, stats)
+}
+
+func (h *Handler) ListReleases(w http.ResponseWriter, r *http.Request) {
+	rows, err := h.db.Query(r.Context(), `
+		SELECT id, version_code, version_name, download_url, sha256, release_notes, is_mandatory, is_active,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM app_releases
+		ORDER BY version_code DESC
+	`)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tải danh sách phiên bản")
+		return
+	}
+	defer rows.Close()
+
+	items := make([]ReleaseDto, 0)
+	for rows.Next() {
+		var rel ReleaseDto
+		if err := rows.Scan(&rel.ID, &rel.VersionCode, &rel.VersionName, &rel.DownloadURL, &rel.SHA256, &rel.ReleaseNotes, &rel.IsMandatory, &rel.IsActive, &rel.CreatedAt); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Lỗi đọc dữ liệu phiên bản")
+			return
+		}
+		items = append(items, rel)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) UpsertRelease(w http.ResponseWriter, r *http.Request) {
+	var req UpsertReleaseRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Dữ liệu JSON không hợp lệ")
+		return
+	}
+	if msg := ValidateReleaseRequest(&req); msg != "" {
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", msg)
+		return
+	}
+
+	var rel ReleaseDto
+	err := h.db.QueryRow(r.Context(), `
+		INSERT INTO app_releases (version_code, version_name, download_url, sha256, release_notes, is_mandatory, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (version_code) DO UPDATE SET
+			version_name = EXCLUDED.version_name,
+			download_url = EXCLUDED.download_url,
+			sha256 = EXCLUDED.sha256,
+			release_notes = EXCLUDED.release_notes,
+			is_mandatory = EXCLUDED.is_mandatory,
+			is_active = EXCLUDED.is_active
+		RETURNING id, version_code, version_name, download_url, sha256, release_notes, is_mandatory, is_active,
+		          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`, req.VersionCode, req.VersionName, req.DownloadURL, req.SHA256, req.ReleaseNotes, req.IsMandatory, req.IsActive).
+		Scan(&rel.ID, &rel.VersionCode, &rel.VersionName, &rel.DownloadURL, &rel.SHA256, &rel.ReleaseNotes, &rel.IsMandatory, &rel.IsActive, &rel.CreatedAt)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể lưu phiên bản phát hành")
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusCreated, rel)
+}
+
+func (h *Handler) UpdateReleaseStatus(w http.ResponseWriter, r *http.Request) {
+	versionCode, err := strconv.Atoi(r.PathValue("versionCode"))
+	if err != nil || versionCode <= 0 {
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "versionCode không hợp lệ")
+		return
+	}
+	var req struct {
+		IsActive    bool `json:"is_active"`
+		IsMandatory bool `json:"is_mandatory"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "INVALID_JSON", "Dữ liệu JSON không hợp lệ")
+		return
+	}
+	tag, err := h.db.Exec(r.Context(), `
+		UPDATE app_releases SET is_active = $2, is_mandatory = $3 WHERE version_code = $1
+	`, versionCode, req.IsActive, req.IsMandatory)
+	if err != nil || tag.RowsAffected() == 0 {
+		httpx.WriteError(w, http.StatusNotFound, "NOT_FOUND", "Không tìm thấy phiên bản")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"version_code": versionCode, "is_active": req.IsActive, "is_mandatory": req.IsMandatory})
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}

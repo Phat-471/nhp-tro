@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NHP Trọ</string>
+    <string name="biometric_prompt_title">Mở khóa NHP Trọ</string>
+    <string name="biometric_prompt_subtitle">Xác thực vân tay hoặc khuôn mặt để tiếp tục</string>
+    <string name="app_locked_title">NHP Trọ đang khóa</string>
+    <string name="app_locked_unlock_button">Mở khóa bằng Sinh trắc học</string>
+    <string name="nav_back_description">Quay lại</string>
+    <string name="action_retry">Thử lại</string>
+    <string name="error_generic_save">Không thể lưu thông tin. Vui lòng thử lại.</string>
+    <string name="backup_export_password_label">Mật khẩu mã hóa bắt buộc (&gt;= 8 ký tự, chữ + số)</string>
+    <string name="backup_restore_confirm_title">Xác nhận khôi phục dữ liệu</string>
+    <string name="backup_restore_warning">Cảnh báo: Thao tác này sẽ ghi đè dữ liệu hiện tại của tổ chức theo file sao lưu. Nếu khôi phục lỗi, dữ liệu cũ sẽ được giữ nguyên an toàn.</string>
+    <string name="backup_restore_confirm_button">Xác nhận khôi phục</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="invoice_share_zalo">Gửi Zalo</string>
+</resources>

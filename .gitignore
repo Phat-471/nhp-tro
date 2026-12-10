@@ -1,0 +1,32 @@
+# Environment & Secrets
+.env
+deploy/.env
+deploy/aapanel/.env
+backend/.env
+android/keystore.properties
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.iml
+*.log
+
+# Go Backend
+backend/bin/
+backend/tmp/
+backend/roomcare-api
+*.exe
+
+# Android
+android/.gradle/
+android/.kotlin/
+android/.cxx/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

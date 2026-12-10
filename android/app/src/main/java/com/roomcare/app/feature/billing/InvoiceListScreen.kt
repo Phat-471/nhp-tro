@@ -1,0 +1,761 @@
+package com.roomcare.app.feature.billing
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.roomcare.app.core.local.InvoicePreview
+import com.roomcare.app.core.local.LocalRoomCareRepository
+import com.roomcare.app.core.local.PendingPaymentItem
+import com.roomcare.app.core.local.UserSession
+import com.roomcare.app.core.local.db.InvoiceEntity
+import com.roomcare.app.core.local.db.PaymentEntity
+import com.roomcare.app.core.local.db.RoomEntity
+import com.roomcare.app.core.network.OrgSettingsDto
+import com.roomcare.app.core.ui.BadgeTone
+import com.roomcare.app.core.ui.EmptyStateView
+import com.roomcare.app.core.ui.ErrorStateView
+import com.roomcare.app.core.ui.InvoiceShareHelper
+import com.roomcare.app.core.ui.NavyTopBar
+import com.roomcare.app.core.ui.NhpCard
+import com.roomcare.app.core.ui.QrCodeImage
+import com.roomcare.app.core.ui.ScreenSkeletonList
+import com.roomcare.app.core.ui.StatusBadge
+import com.roomcare.app.core.ui.VietnamBanks
+import com.roomcare.app.core.ui.formatVnd
+import com.roomcare.app.core.ui.toUserFriendlyError
+import com.roomcare.app.ui.theme.RoomCareColors
+import kotlinx.coroutines.launch
+import java.time.YearMonth
+
+@Composable
+fun InvoiceListScreen(
+    repo: LocalRoomCareRepository,
+    session: UserSession,
+    onOpenCreateInvoice: () -> Unit,
+    onOpenPayment: (InvoiceEntity) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var invoices by remember { mutableStateOf<List<InvoiceEntity>>(emptyList()) }
+    var pendingPayments by remember { mutableStateOf<List<PendingPaymentItem>>(emptyList()) }
+    var settings by remember { mutableStateOf<OrgSettingsDto?>(null) }
+    var selectedForDetail by remember { mutableStateOf<InvoiceEntity?>(null) }
+    var detailPayments by remember { mutableStateOf<List<PaymentEntity>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+
+    fun load() {
+        scope.launch {
+            isLoading = true
+            loadError = null
+            try {
+                val all = repo.listInvoices(session.organizationId)
+                invoices = if (session.role == "tenant") {
+                    val room = repo.getRoomForTenant(session.organizationId, session.phone)
+                    if (room != null) all.filter { it.roomId == room.id } else emptyList()
+                } else {
+                    all
+                }
+                if (session.hasPermission("payment")) {
+                    pendingPayments = repo.listPendingPayments(session.organizationId)
+                }
+                settings = runCatching { repo.getSettings(session.organizationId) }.getOrNull()
+            } catch (e: Exception) {
+                loadError = toUserFriendlyError(e, "Không thể tải danh sách hóa đơn. Vui lòng thử lại.")
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { load() }
+
+    LaunchedEffect(selectedForDetail?.id) {
+        val inv = selectedForDetail
+        detailPayments = if (inv != null) repo.listPaymentsForInvoice(session.organizationId, inv.id) else emptyList()
+    }
+
+    Scaffold(
+        containerColor = RoomCareColors.Background,
+        topBar = { NavyTopBar(title = "Hóa đơn & Thu tiền") },
+        floatingActionButton = {
+            if (session.role != "tenant" && session.hasPermission("payment")) {
+                FloatingActionButton(
+                    onClick = onOpenCreateInvoice,
+                    containerColor = RoomCareColors.PrimaryBlue,
+                    contentColor = Color.White
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Lập hóa đơn")
+                }
+            }
+        }
+    ) { innerPadding ->
+        if (isLoading) {
+            ScreenSkeletonList(modifier = Modifier.padding(innerPadding))
+            return@Scaffold
+        }
+
+        if (loadError != null) {
+            ErrorStateView(
+                message = loadError!!,
+                modifier = Modifier.padding(innerPadding),
+                onRetry = { load() }
+            )
+            return@Scaffold
+        }
+
+        if (invoices.isEmpty()) {
+            EmptyStateView(
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                title = "Chưa có hóa đơn nào",
+                subtitle = if (session.role != "tenant" && session.hasPermission("payment")) {
+                    "Bấm nút bên dưới để lập hóa đơn cho kỳ này."
+                } else {
+                    "Khi chủ trọ phát hành hóa đơn, thông tin sẽ hiển thị tại đây."
+                },
+                modifier = Modifier.padding(innerPadding),
+                actionLabel = if (session.role != "tenant" && session.hasPermission("payment")) "Lập hóa đơn" else null,
+                onAction = if (session.role != "tenant" && session.hasPermission("payment")) onOpenCreateInvoice else null
+            )
+            return@Scaffold
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (actionError != null) {
+                item {
+                    Text(actionError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (pendingPayments.isNotEmpty() && session.hasPermission("payment")) {
+                item {
+                    Text(
+                        "Chờ duyệt chuyển khoản (${pendingPayments.size})",
+                        fontWeight = FontWeight.Bold,
+                        color = RoomCareColors.WarningText
+                    )
+                }
+                items(pendingPayments, key = { it.payment.id }) { item ->
+                    NhpCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Phòng ${item.roomCode} (${item.billingPeriod}) · ${formatVnd(item.payment.amount)}", fontWeight = FontWeight.Bold)
+                            if (item.payment.proofImageUri.isNotBlank()) {
+                                Text("Đã đính kèm ảnh biên lai", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.PrimaryBlue)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            actionError = null
+                                            try {
+                                                repo.approvePendingPayment(session.organizationId, item.payment.id)
+                                                load()
+                                            } catch (e: Exception) {
+                                                actionError = toUserFriendlyError(e, "Không thể duyệt thanh toán. Vui lòng thử lại.")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Duyệt") }
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            actionError = null
+                                            try {
+                                                repo.rejectPendingPayment(session.organizationId, item.payment.id)
+                                                load()
+                                            } catch (e: Exception) {
+                                                actionError = toUserFriendlyError(e, "Không thể từ chối thanh toán. Vui lòng thử lại.")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Từ chối", color = RoomCareColors.ErrorText) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(invoices, key = { it.id }) { inv ->
+                val remaining = (inv.totalAmount - inv.paidAmount).coerceAtLeast(0)
+                val (badgeLabel, badgeTone) = when (inv.status) {
+                    "paid" -> "Đã thanh toán" to BadgeTone.SUCCESS
+                    "partial" -> "Trả một phần" to BadgeTone.INFO
+                    "pending_review" -> "Chờ duyệt CK" to BadgeTone.WARNING
+                    else -> "Chờ thanh toán" to BadgeTone.WARNING
+                }
+                NhpCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedForDetail = inv }
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Phòng ${inv.roomCode} · ${inv.billingPeriod}", fontWeight = FontWeight.Bold)
+                            StatusBadge(text = badgeLabel, tone = badgeTone)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "Tổng: ${formatVnd(inv.totalAmount)}  ·  Còn nợ: ${formatVnd(remaining)}",
+                            color = RoomCareColors.TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { InvoiceShareHelper.shareInvoiceImage(context, inv, settings) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Chia sẻ hóa đơn", modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Gửi Zalo")
+                            }
+                            if (inv.status != "paid" && (session.role == "tenant" || session.hasPermission("payment"))) {
+                                Button(
+                                    onClick = { onOpenPayment(inv) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (session.role == "tenant") "Báo chuyển khoản" else "Thanh toán")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedForDetail != null) {
+        val inv = selectedForDetail!!
+        val remaining = (inv.totalAmount - inv.paidAmount).coerceAtLeast(0)
+        AlertDialog(
+            onDismissRequest = { selectedForDetail = null },
+            title = { Text("Chi tiết hóa đơn ${inv.roomCode} (${inv.billingPeriod})", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    InvoiceDetailTextRow("Tiền phòng", formatVnd(inv.rentAmount))
+                    InvoiceDetailTextRow("Điện (${inv.electricityUsage} kWh)", formatVnd(inv.electricityAmount))
+                    InvoiceDetailTextRow("Nước (${inv.waterUsage})", formatVnd(inv.waterAmount))
+                    if (inv.serviceBreakdown.isNotBlank()) {
+                        inv.serviceBreakdown.lines().forEach { line ->
+                            val parts = line.split(":")
+                            if (parts.size == 2) InvoiceDetailTextRow(parts[0].trim(), parts[1].trim())
+                        }
+                    } else if (inv.otherServiceAmount > 0) {
+                        InvoiceDetailTextRow("Dịch vụ & phụ phí", formatVnd(inv.otherServiceAmount))
+                    }
+                    HorizontalDivider(color = RoomCareColors.BorderLight)
+                    InvoiceDetailTextRow("Tổng cộng", formatVnd(inv.totalAmount))
+                    InvoiceDetailTextRow("Đã thanh toán", formatVnd(inv.paidAmount))
+                    InvoiceDetailTextRow("Còn nợ", formatVnd(remaining))
+
+                    if (detailPayments.isNotEmpty()) {
+                        HorizontalDivider(color = RoomCareColors.BorderLight)
+                        Text("Lịch sử thu (${detailPayments.size} lần)", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                        detailPayments.forEach { p ->
+                            val methodStr = if (p.method == "cash") "Tiền mặt" else "Chuyển khoản"
+                            Text("• ${formatVnd(p.amount)} ($methodStr)", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    InvoiceShareHelper.shareInvoiceImage(context, inv, settings)
+                }) {
+                    Text("Gửi ảnh/QR")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedForDetail = null }) { Text("Đóng") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun InvoiceDetailTextRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = RoomCareColors.TextSecondary)
+        Text(value, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun CreateInvoiceScreen(
+    repo: LocalRoomCareRepository,
+    session: UserSession,
+    initialRoomId: String? = null,
+    onBack: () -> Unit,
+    onCreated: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var rooms by remember { mutableStateOf<List<RoomEntity>>(emptyList()) }
+    var selectedRoomId by remember { mutableStateOf(initialRoomId.orEmpty()) }
+    val currentMonth = remember { YearMonth.now() }
+    val periodOptions = remember {
+        listOf(
+            currentMonth.minusMonths(1).toString(),
+            currentMonth.toString(),
+            currentMonth.plusMonths(1).toString()
+        )
+    }
+    var billingPeriod by remember { mutableStateOf(currentMonth.toString()) }
+    var otherFeeText by remember { mutableStateOf("0") }
+    var preview by remember { mutableStateOf<InvoicePreview?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoadingRooms by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        isLoadingRooms = true
+        val all = repo.listRooms(session.organizationId, "")
+        rooms = all.sortedByDescending { it.status == "occupied" }
+        if (selectedRoomId.isBlank() && rooms.isNotEmpty()) {
+            selectedRoomId = rooms.first().id
+        }
+        isLoadingRooms = false
+    }
+
+    LaunchedEffect(selectedRoomId, billingPeriod, otherFeeText) {
+        if (selectedRoomId.isNotBlank() && billingPeriod.length == 7) {
+            try {
+                preview = repo.previewInvoice(
+                    orgId = session.organizationId,
+                    roomId = selectedRoomId,
+                    billingPeriod = billingPeriod,
+                    otherServiceAmount = otherFeeText.toLongOrNull() ?: 0L
+                )
+                errorMessage = null
+            } catch (e: Exception) {
+                preview = null
+                errorMessage = toUserFriendlyError(e, "Không thể tính tạm tính hóa đơn. Vui lòng thử lại.")
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = RoomCareColors.Background,
+        topBar = { NavyTopBar(title = "Lập hóa đơn", onBack = onBack) }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isLoadingRooms) {
+                ScreenSkeletonList()
+                return@Column
+            }
+
+            if (rooms.isEmpty()) {
+                EmptyStateView(
+                    icon = Icons.Filled.Home,
+                    title = "Chưa có phòng nào",
+                    subtitle = "Hãy thêm phòng ở mục Phòng trước khi lập hóa đơn.",
+                    actionLabel = "Quay lại",
+                    onAction = onBack
+                )
+                return@Column
+            }
+
+            Text("Chọn phòng", style = MaterialTheme.typography.labelLarge)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(rooms, key = { it.id }) { room ->
+                    FilterChip(
+                        selected = selectedRoomId == room.id,
+                        onClick = { selectedRoomId = room.id },
+                        label = { Text(room.code) }
+                    )
+                }
+            }
+
+            Text("Kỳ hóa đơn", style = MaterialTheme.typography.labelLarge)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(periodOptions) { p ->
+                    FilterChip(
+                        selected = billingPeriod == p,
+                        onClick = { billingPeriod = p },
+                        label = { Text(p) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = billingPeriod,
+                onValueChange = { billingPeriod = it },
+                label = { Text("Hoặc nhập kỳ khác (YYYY-MM)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = otherFeeText,
+                onValueChange = { otherFeeText = it },
+                label = { Text("Phụ phí phát sinh thêm (VND)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (preview != null) {
+                val p = preview!!
+                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        InvoiceLineRow(Icons.Filled.Home, RoomCareColors.PrimaryBlue, "Tiền phòng", formatVnd(p.rentAmount))
+                        InvoiceLineRow(Icons.Filled.Bolt, RoomCareColors.WarningText, "Điện (${p.electricityUsage} kWh)", formatVnd(p.electricityAmount))
+                        InvoiceLineRow(
+                            Icons.Filled.WaterDrop,
+                            Color(0xFF0288D1),
+                            if (p.waterIsFixed) "Nước (cố định)" else "Nước (${p.waterUsage} m³)",
+                            formatVnd(p.waterAmount)
+                        )
+                        if (p.configuredServiceAmount > 0) {
+                            InvoiceLineRow(Icons.Filled.Build, RoomCareColors.SuccessText, "Dịch vụ phòng", formatVnd(p.configuredServiceAmount))
+                            if (p.serviceBreakdown.isNotBlank()) {
+                                Text(p.serviceBreakdown, style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
+                            }
+                        }
+                        if (p.otherServiceAmount > 0) {
+                            InvoiceLineRow(Icons.Filled.Build, Color(0xFF5E35B1), "Phụ phí thêm", formatVnd(p.otherServiceAmount))
+                        }
+                        HorizontalDivider(color = RoomCareColors.BorderLight)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Tổng cộng", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                formatVnd(p.totalAmount),
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = RoomCareColors.PrimaryBlue
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (errorMessage != null) {
+                Text(errorMessage!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Button(
+                onClick = {
+                    scope.launch {
+                        try {
+                            repo.createInvoiceForRoom(
+                                orgId = session.organizationId,
+                                roomId = selectedRoomId,
+                                billingPeriod = billingPeriod.trim(),
+                                otherServiceAmount = otherFeeText.toLongOrNull() ?: 0L
+                            )
+                            onCreated()
+                        } catch (e: Exception) {
+                            errorMessage = toUserFriendlyError(e, "Không thể tạo hóa đơn. Vui lòng thử lại.")
+                        }
+                    }
+                },
+                enabled = preview != null,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Text("Tạo hóa đơn")
+            }
+        }
+    }
+}
+
+@Composable
+fun PaymentScreen(
+    repo: LocalRoomCareRepository,
+    session: UserSession,
+    invoice: InvoiceEntity,
+    onBack: () -> Unit,
+    onPaid: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isTenant = session.role == "tenant"
+    val remaining = (invoice.totalAmount - invoice.paidAmount).coerceAtLeast(0)
+    var payAmountText by remember { mutableStateOf(remaining.toString()) }
+    var selectedMethod by remember { mutableStateOf("bank_transfer") }
+    var proofImageUri by remember { mutableStateOf("") }
+    var settings by remember { mutableStateOf<OrgSettingsDto?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val proofPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            proofImageUri = uri.toString()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            settings = repo.getSettings(session.organizationId)
+        } catch (_: Exception) {
+        }
+    }
+
+    Scaffold(
+        containerColor = RoomCareColors.Background,
+        topBar = { NavyTopBar(title = "Thanh toán", onBack = onBack) }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(RoomCareColors.NavyHeader)
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Còn cần thanh toán", color = Color.White.copy(alpha = 0.9f))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        formatVnd(remaining),
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = payAmountText,
+                onValueChange = { payAmountText = it },
+                label = { Text("Số tiền thu lần này (VND)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = payAmountText == (remaining / 2).toString(),
+                    onClick = { payAmountText = (remaining / 2).coerceAtLeast(1).toString() },
+                    label = { Text("Trả 50%") }
+                )
+                FilterChip(
+                    selected = payAmountText == remaining.toString(),
+                    onClick = { payAmountText = remaining.toString() },
+                    label = { Text("Trả đủ (${formatVnd(remaining)})") }
+                )
+            }
+
+            Text("Phương thức thanh toán", fontWeight = FontWeight.Bold)
+            NhpCard(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    PaymentOptionRow(
+                        icon = Icons.Filled.Payments,
+                        iconTint = RoomCareColors.SuccessText,
+                        iconBg = RoomCareColors.SuccessBg,
+                        label = "Tiền mặt",
+                        selected = selectedMethod == "cash"
+                    ) { selectedMethod = "cash" }
+                    HorizontalDivider(color = RoomCareColors.BorderLight)
+                    PaymentOptionRow(
+                        icon = Icons.Filled.AccountBalance,
+                        iconTint = RoomCareColors.PrimaryBlue,
+                        iconBg = RoomCareColors.PrimarySoft,
+                        label = "Chuyển khoản (Mã QR VietQR)",
+                        selected = selectedMethod == "bank_transfer"
+                    ) { selectedMethod = "bank_transfer" }
+                }
+            }
+
+            if (selectedMethod == "bank_transfer") {
+                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Quét mã VietQR để chuyển đúng số tiền", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        if (invoice.qrPayload.isNotBlank()) {
+                            QrCodeImage(payload = invoice.qrPayload, size = 200.dp)
+                            settings?.let { s ->
+                                val bankName = VietnamBanks.findByBin(s.bankBin)?.shortName ?: s.bankBin
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text("$bankName · ${s.bankAccountNo}", fontWeight = FontWeight.SemiBold)
+                                if (s.bankAccountName.isNotBlank()) {
+                                    Text(s.bankAccountName, style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(onClick = { InvoiceShareHelper.shareInvoiceImage(context, invoice, settings) }) {
+                                Icon(Icons.Filled.Share, contentDescription = "Chia sẻ hóa đơn và QR", modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Gửi hóa đơn & QR qua Zalo")
+                            }
+                        } else {
+                            Text(
+                                "Chưa cấu hình tài khoản ngân hàng. Hãy vào Cài đặt -> Ngân hàng nhận chuyển khoản để chọn ngân hàng.",
+                                color = RoomCareColors.WarningText,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (isTenant) {
+                OutlinedButton(
+                    onClick = { proofPicker.launch("image/*") },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (proofImageUri.isBlank()) "Đính kèm ảnh biên lai chuyển khoản"
+                        else "Đã chọn ảnh biên lai (chạm để đổi)"
+                    )
+                }
+            }
+
+            if (errorMessage != null) {
+                Text(errorMessage!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Button(
+                onClick = {
+                    val payAmt = payAmountText.toLongOrNull()
+                    if (payAmt == null || payAmt <= 0 || payAmt > remaining) {
+                        errorMessage = "Số tiền phải từ 1đ đến ${formatVnd(remaining)}"
+                        return@Button
+                    }
+                    scope.launch {
+                        try {
+                            if (isTenant) {
+                                repo.submitTenantTransfer(session.organizationId, invoice.id, payAmt, proofImageUri)
+                            } else {
+                                repo.recordPayment(session.organizationId, invoice.id, payAmt, selectedMethod)
+                            }
+                            onPaid()
+                        } catch (e: Exception) {
+                            errorMessage = toUserFriendlyError(e, "Không thể ghi nhận thanh toán. Vui lòng thử lại.")
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                Text(if (isTenant) "Gửi xác nhận đã chuyển khoản" else "Xác nhận thanh toán")
+            }
+        }
+    }
+}
+
+@Composable
+private fun InvoiceLineRow(icon: ImageVector, tint: Color, label: String, amount: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Text("  $label")
+        }
+        Text(amount, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun PaymentOptionRow(
+    icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Box(
+            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(iconBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(label, fontWeight = FontWeight.Medium)
+    }
+}
