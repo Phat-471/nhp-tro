@@ -3,7 +3,13 @@ package com.roomcare.app.feature.billing
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.filled.Search
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -118,6 +124,8 @@ fun InvoiceListScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var filterTab by remember { mutableIntStateOf(0) } // 0 = Tất cả, 1 = Chưa thu, 2 = Đã thu
+    var searchQuery by remember { mutableStateOf("") }
+    var previewProofUri by remember { mutableStateOf<String?>(null) }
 
     fun copyReminder(inv: InvoiceEntity) {
         val msg = InvoiceShareHelper.buildReminderMessage(inv, settings)
@@ -202,22 +210,45 @@ fun InvoiceListScreen(
             return@Scaffold
         }
 
-        val filteredInvoices = when (filterTab) {
+        val tabFiltered = when (filterTab) {
             1 -> invoices.filter { it.status != "paid" }
             2 -> invoices.filter { it.status == "paid" }
             else -> invoices
         }
+        val normalizedQuery = searchQuery.trim().lowercase()
+        val filteredInvoices = if (normalizedQuery.isBlank()) {
+            tabFiltered
+        } else {
+            tabFiltered.filter {
+                it.roomCode.lowercase().contains(normalizedQuery) ||
+                    it.billingPeriod.lowercase().contains(normalizedQuery) ||
+                    it.tenantName.lowercase().contains(normalizedQuery)
+            }
+        }
         val totalRemainingVnd = invoices.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0L) }
 
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color.White)
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Tìm phòng, kỳ (2026-12) hoặc tên khách...") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 FilterChip(
                     selected = filterTab == 0,
                     onClick = { filterTab = 0 },
@@ -233,6 +264,7 @@ fun InvoiceListScreen(
                     onClick = { filterTab = 2 },
                     label = { Text("Đã thu (${invoices.count { it.status == "paid" }})") }
                 )
+                }
             }
             if (totalRemainingVnd > 0 && session.role != "tenant") {
                 Box(
@@ -271,7 +303,12 @@ fun InvoiceListScreen(
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Phòng ${item.roomCode} (${item.billingPeriod}) · ${formatVnd(item.payment.amount)}", fontWeight = FontWeight.Bold)
                             if (item.payment.proofImageUri.isNotBlank()) {
-                                Text("Đã đính kèm ảnh biên lai", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.PrimaryBlue)
+                                TextButton(
+                                    onClick = { previewProofUri = item.payment.proofImageUri },
+                                    modifier = Modifier.padding(0.dp)
+                                ) {
+                                    Text("Xem ảnh biên lai đính kèm", color = RoomCareColors.PrimaryBlue)
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
@@ -427,6 +464,39 @@ fun InvoiceListScreen(
             },
             dismissButton = {
                 TextButton(onClick = { selectedForDetail = null }) { Text("Đóng") }
+            }
+        )
+    }
+
+    if (previewProofUri != null) {
+        val bitmap = remember(previewProofUri) {
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(previewProofUri))?.use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = { previewProofUri = null },
+            title = { Text("Ảnh biên lai chuyển khoản", fontWeight = FontWeight.Bold) },
+            text = {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Ảnh biên lai chuyển khoản",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    Text(
+                        "Không thể đọc ảnh từ đường dẫn thiết bị (${previewProofUri}). Người thuê gửi ảnh từ máy khác vui lòng đối chiếu biến động số dư hoặc yêu cầu gửi qua Zalo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = RoomCareColors.TextSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewProofUri = null }) { Text("Đóng") }
             }
         )
     }
