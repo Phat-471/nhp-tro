@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ func (h *Handler) RegisterOwner(w http.ResponseWriter, r *http.Request) {
 		req.OrganizationName,
 	).Scan(&orgID)
 	if err != nil {
+		slog.Default().Error("register owner insert organization failed", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tạo tổ chức")
 		return
 	}
@@ -99,6 +101,7 @@ func (h *Handler) RegisterOwner(w http.ResponseWriter, r *http.Request) {
 		orgID, userID,
 	)
 	if err != nil {
+		slog.Default().Error("register owner insert membership failed", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể gán quyền chủ trọ")
 		return
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/roomcare/backend/internal/config"
+	"github.com/roomcare/backend/internal/database"
 	"github.com/roomcare/backend/internal/httpserver"
 )
 
@@ -43,6 +44,14 @@ func main() {
 		os.Exit(1)
 	}
 	defer dbPool.Close()
+
+	migCtx, migCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := database.Migrate(migCtx, dbPool, logger); err != nil {
+		migCancel()
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
+	migCancel()
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.APIPort,
