@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.AssignmentLate
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
@@ -42,13 +43,16 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,7 +96,11 @@ fun OwnerHomeScreen(
     onOpenStaff: () -> Unit,
     onOpenSettings: () -> Unit = {}
 ) {
+    val scope = rememberCoroutineScope()
     var summary by remember { mutableStateOf<DashboardSummary?>(null) }
+    var pendingSyncCount by remember { mutableIntStateOf(0) }
+    var isSyncingNow by remember { mutableStateOf(false) }
+    var syncNotice by remember { mutableStateOf<String?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
@@ -100,6 +108,7 @@ fun OwnerHomeScreen(
         loadError = null
         try {
             summary = repo.getDashboardSummary(session.organizationId)
+            pendingSyncCount = repo.pendingSyncCount(session.organizationId)
         } catch (e: Exception) {
             loadError = toUserFriendlyError(e, "Không thể tải tổng quan. Vui lòng thử lại.")
         }
@@ -143,6 +152,53 @@ fun OwnerHomeScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (pendingSyncCount > 0 || !syncNotice.isNullOrBlank()) {
+                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                Icons.Filled.CloudSync,
+                                contentDescription = "Trạng thái đồng bộ",
+                                tint = RoomCareColors.PrimaryBlue
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = syncNotice ?: "Có $pendingSyncCount thay đổi offline chờ đồng bộ",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RoomCareColors.NavyHeader,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (pendingSyncCount > 0) {
+                            TextButton(
+                                enabled = !isSyncingNow,
+                                onClick = {
+                                    isSyncingNow = true
+                                    syncNotice = null
+                                    scope.launch {
+                                        repo.syncNow()
+                                        pendingSyncCount = repo.pendingSyncCount(session.organizationId)
+                                        syncNotice = if (pendingSyncCount == 0) {
+                                            "Đã đồng bộ xong dữ liệu lên máy chủ!"
+                                        } else {
+                                            "Còn $pendingSyncCount mục chờ mạng ổn định."
+                                        }
+                                        isSyncingNow = false
+                                        reloadKey += 1
+                                    }
+                                }
+                            ) {
+                                Text(if (isSyncingNow) "Đang gửi..." else "Đồng bộ")
+                            }
+                        }
+                    }
+                }
+            }
+
             CollectionSummary(
                 expected = data.totalExpectedVnd,
                 collected = data.totalCollectedVnd,

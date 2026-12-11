@@ -1,7 +1,9 @@
 package com.roomcare.app.feature.expense
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,12 +29,14 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -65,6 +69,7 @@ import com.roomcare.app.core.ui.formatVnd
 import com.roomcare.app.core.ui.toUserFriendlyError
 import com.roomcare.app.ui.theme.RoomCareColors
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.YearMonth
 
 @Composable
@@ -128,6 +133,28 @@ fun ExpenseScreen(
                 title = "Sổ Thu – Chi & Lợi nhuận",
                 onBack = onBack,
                 actions = {
+                    IconButton(onClick = {
+                        scope.launch {
+                            try {
+                                val csv = repo.exportMonthlyCsvReport(session.organizationId, selectedPeriod)
+                                val dir = File(context.cacheDir, "shared_reports").apply { mkdirs() }
+                                val file = File(dir, "baocao_nhp_tro_${selectedPeriod.ifBlank { "tatca" }}.csv")
+                                file.writeBytes(csv.toByteArray(Charsets.UTF_8))
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/csv"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Chia sẻ báo cáo Thu - Chi (.csv)"))
+                            } catch (e: Exception) {
+                                feedbackIsError = true
+                                exportFeedback = toUserFriendlyError(e, "Không thể chia sẻ báo cáo.")
+                            }
+                        }
+                    }) {
+                        Icon(Icons.Filled.Share, contentDescription = "Chia sẻ báo cáo CSV", tint = Color.White)
+                    }
                     IconButton(onClick = { csvLauncher.launch("baocao_nhp_tro_${selectedPeriod.ifBlank { "tatca" }}.csv") }) {
                         Icon(Icons.Filled.Download, contentDescription = "Xuất Excel CSV", tint = Color.White)
                     }
@@ -208,6 +235,21 @@ fun ExpenseScreen(
                             Text(formatVnd(data.totalExpenseVnd), color = RoomCareColors.WarningBg, fontWeight = FontWeight.Bold)
                         }
                     }
+                    val totalVolume = (data.totalCollectedVnd + data.totalExpenseVnd).coerceAtLeast(1L)
+                    val collectRatio = (data.totalCollectedVnd.toFloat() / totalVolume.toFloat()).coerceIn(0f, 1f)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = { collectRatio },
+                        modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                        color = RoomCareColors.AccentCyan,
+                        trackColor = Color.White.copy(alpha = 0.25f)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Tỷ lệ thu: ${(collectRatio * 100).toInt()}% tổng dòng tiền",
+                        color = Color.White.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
 

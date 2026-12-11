@@ -1,5 +1,9 @@
 package com.roomcare.app.feature.billing
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,13 +32,18 @@ import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -44,11 +53,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -104,6 +117,14 @@ fun InvoiceListScreen(
     var isLoading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var filterTab by remember { mutableIntStateOf(0) } // 0 = Tất cả, 1 = Chưa thu, 2 = Đã thu
+
+    fun copyReminder(inv: InvoiceEntity) {
+        val msg = InvoiceShareHelper.buildReminderMessage(inv, settings)
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("NHP Nhắc tiền phòng", msg))
+        Toast.makeText(context, "Đã copy tin nhắn nhắc phòng ${inv.roomCode}", Toast.LENGTH_SHORT).show()
+    }
 
     fun load() {
         scope.launch {
@@ -181,10 +202,57 @@ fun InvoiceListScreen(
             return@Scaffold
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        val filteredInvoices = when (filterTab) {
+            1 -> invoices.filter { it.status != "paid" }
+            2 -> invoices.filter { it.status == "paid" }
+            else -> invoices
+        }
+        val totalRemainingVnd = invoices.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0L) }
+
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.White)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = filterTab == 0,
+                    onClick = { filterTab = 0 },
+                    label = { Text("Tất cả (${invoices.size})") }
+                )
+                FilterChip(
+                    selected = filterTab == 1,
+                    onClick = { filterTab = 1 },
+                    label = { Text("Còn nợ (${invoices.count { it.status != "paid" }})") }
+                )
+                FilterChip(
+                    selected = filterTab == 2,
+                    onClick = { filterTab = 2 },
+                    label = { Text("Đã thu (${invoices.count { it.status == "paid" }})") }
+                )
+            }
+            if (totalRemainingVnd > 0 && session.role != "tenant") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(RoomCareColors.PrimarySoft)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        "Tổng công nợ cần thu: ${formatVnd(totalRemainingVnd)}",
+                        color = RoomCareColors.NavyHeader,
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
             if (actionError != null) {
                 item {
                     Text(actionError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
@@ -240,7 +308,7 @@ fun InvoiceListScreen(
                 }
             }
 
-            items(invoices, key = { it.id }) { inv ->
+            items(filteredInvoices, key = { it.id }) { inv ->
                 val remaining = (inv.totalAmount - inv.paidAmount).coerceAtLeast(0)
                 val (badgeLabel, badgeTone) = when (inv.status) {
                     "paid" -> "Đã thanh toán" to BadgeTone.SUCCESS
@@ -292,6 +360,7 @@ fun InvoiceListScreen(
                 }
             }
         }
+        }
     }
 
     if (selectedForDetail != null) {
@@ -324,6 +393,27 @@ fun InvoiceListScreen(
                         detailPayments.forEach { p ->
                             val methodStr = if (p.method == "cash") "Tiền mặt" else "Chuyển khoản"
                             Text("• ${formatVnd(p.amount)} ($methodStr)", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
+                        }
+                    }
+                    if (session.role != "tenant" && remaining > 0) {
+                        HorizontalDivider(color = RoomCareColors.BorderLight)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { copyReminder(inv) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy nhắc")
+                            }
+                            OutlinedButton(
+                                onClick = { InvoiceShareHelper.shareReminderText(context, inv, settings) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Nhắn Zalo")
+                            }
                         }
                     }
                 }
@@ -381,6 +471,45 @@ fun CreateInvoiceScreen(
     var isSubmitting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isLoadingRooms by remember { mutableStateOf(true) }
+    var modeTab by remember { mutableIntStateOf(if (initialRoomId.isNullOrBlank()) 1 else 0) } // 0 = Từng phòng, 1 = Hàng loạt
+    var batchPreviews by remember { mutableStateOf<List<InvoicePreview>>(emptyList()) }
+    val batchChecked = remember { mutableStateMapOf<String, Boolean>() }
+    var batchStatusMessage by remember { mutableStateOf<String?>(null) }
+    var batchLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(modeTab, billingPeriod, rooms) {
+        if (modeTab == 1 && billingPeriod.trim().length == 7 && rooms.isNotEmpty()) {
+            batchLoading = true
+            batchStatusMessage = null
+            try {
+                val period = billingPeriod.trim()
+                val existingInvoices = repo.listInvoices(session.organizationId)
+                    .filter { it.billingPeriod == period }
+                    .map { it.roomId }
+                    .toSet()
+                val candidates = mutableListOf<InvoicePreview>()
+                for (room in rooms.filter { it.status == "occupied" && !existingInvoices.contains(it.id) }) {
+                    val contract = repo.getLatestContractForRoom(session.organizationId, room.id)
+                    if (contract != null && contract.status == "active") {
+                        val prev = runCatching {
+                            repo.previewInvoice(session.organizationId, room.id, period, 0L)
+                        }.getOrNull()
+                        if (prev != null) {
+                            candidates.add(prev)
+                            if (!batchChecked.containsKey(room.id)) {
+                                batchChecked[room.id] = true
+                            }
+                        }
+                    }
+                }
+                batchPreviews = candidates
+            } catch (e: Exception) {
+                batchStatusMessage = toUserFriendlyError(e, "Không thể tải danh sách lập hàng loạt.")
+            } finally {
+                batchLoading = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         isLoadingRooms = true
@@ -424,29 +553,181 @@ fun CreateInvoiceScreen(
         containerColor = RoomCareColors.Background,
         topBar = { NavyTopBar(title = "Lập hóa đơn", onBack = onBack) }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (isLoadingRooms) {
-                ScreenSkeletonList()
+        if (isLoadingRooms) {
+            ScreenSkeletonList(modifier = Modifier.padding(innerPadding))
+            return@Scaffold
+        }
+
+        if (rooms.isEmpty()) {
+            EmptyStateView(
+                icon = Icons.Filled.Home,
+                title = "Chưa có phòng nào",
+                subtitle = "Hãy thêm phòng ở mục Phòng trước khi lập hóa đơn.",
+                modifier = Modifier.padding(innerPadding),
+                actionLabel = "Quay lại",
+                onAction = onBack
+            )
+            return@Scaffold
+        }
+
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            TabRow(selectedTabIndex = modeTab, containerColor = Color.White) {
+                Tab(selected = modeTab == 0, onClick = { modeTab = 0 }, text = { Text("Từng phòng") })
+                Tab(selected = modeTab == 1, onClick = { modeTab = 1 }, text = { Text("Lập hàng loạt") })
+            }
+
+            if (modeTab == 1) {
+                val selectedPreviews = batchPreviews.filter { batchChecked[it.room.id] == true }
+                val batchTotalVnd = selectedPreviews.sumOf { it.totalAmount }
+                Column(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            Text("Kỳ hóa đơn", style = MaterialTheme.typography.labelLarge)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(periodOptions) { p ->
+                                    FilterChip(
+                                        selected = billingPeriod == p,
+                                        onClick = { billingPeriod = p },
+                                        label = { Text(p) }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = billingPeriod,
+                                onValueChange = { billingPeriod = it },
+                                label = { Text("Hoặc nhập kỳ khác (YYYY-MM)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        if (batchLoading) {
+                            item {
+                                Text("Đang tính tạm tính các phòng...", color = RoomCareColors.TextSecondary)
+                            }
+                        } else if (batchPreviews.isEmpty()) {
+                            item {
+                                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Tất cả phòng đang có hợp đồng đều đã lập hóa đơn kỳ ${billingPeriod.trim()}, hoặc chưa có phòng nào đang thuê có hợp đồng.",
+                                        modifier = Modifier.padding(16.dp),
+                                        color = RoomCareColors.TextSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            items(batchPreviews, key = { it.room.id }) { p ->
+                                val isSelected = batchChecked[p.room.id] == true
+                                NhpCard(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        batchChecked[p.room.id] = !isSelected
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            onCheckedChange = { batchChecked[p.room.id] = it }
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "Phòng ${p.room.code} · ${p.room.tenantName.ifBlank { "Đang thuê" }}",
+                                                fontWeight = FontWeight.Bold,
+                                                color = RoomCareColors.NavyHeader
+                                            )
+                                            Text(
+                                                "Phòng ${formatVnd(p.rentAmount)} + Điện ${p.electricityUsage} kWh + Nước ${if (p.waterIsFixed) "cố định" else "${p.waterUsage} m³"}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = RoomCareColors.TextSecondary
+                                            )
+                                        }
+                                        Text(
+                                            formatVnd(p.totalAmount),
+                                            fontWeight = FontWeight.Bold,
+                                            color = RoomCareColors.PrimaryBlue
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    androidx.compose.material3.Surface(color = Color.White, shadowElevation = 4.dp) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                            if (batchStatusMessage != null) {
+                                Text(batchStatusMessage!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                                Spacer(modifier = Modifier.height(6.dp))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Đã chọn ${selectedPreviews.size} phòng", color = RoomCareColors.TextSecondary)
+                                Text(
+                                    "Tổng dự thu: ${formatVnd(batchTotalVnd)}",
+                                    fontWeight = FontWeight.Bold,
+                                    color = RoomCareColors.NavyHeader
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        isSubmitting = true
+                                        batchStatusMessage = null
+                                        var createdCount = 0
+                                        var failMsg: String? = null
+                                        for (item in selectedPreviews) {
+                                            try {
+                                                repo.createInvoiceForRoom(
+                                                    orgId = session.organizationId,
+                                                    roomId = item.room.id,
+                                                    billingPeriod = billingPeriod.trim(),
+                                                    otherServiceAmount = 0L
+                                                )
+                                                createdCount++
+                                            } catch (e: Exception) {
+                                                failMsg = "Phòng ${item.room.code}: ${toUserFriendlyError(e, "Lỗi tạo hóa đơn")}"
+                                                break
+                                            }
+                                        }
+                                        isSubmitting = false
+                                        if (failMsg != null) {
+                                            batchStatusMessage = "Đã tạo $createdCount hóa đơn. Dừng tại $failMsg"
+                                        } else {
+                                            onCreated()
+                                        }
+                                    }
+                                },
+                                enabled = selectedPreviews.isNotEmpty() && !isSubmitting,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = RoomCareColors.PrimaryBlue),
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                Icon(Icons.Filled.DoneAll, contentDescription = null)
+                                Text(
+                                    if (isSubmitting) "  Đang chốt hóa đơn..." else "  Chốt ${selectedPreviews.size} hóa đơn đã chọn",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
                 return@Column
             }
 
-            if (rooms.isEmpty()) {
-                EmptyStateView(
-                    icon = Icons.Filled.Home,
-                    title = "Chưa có phòng nào",
-                    subtitle = "Hãy thêm phòng ở mục Phòng trước khi lập hóa đơn.",
-                    actionLabel = "Quay lại",
-                    onAction = onBack
-                )
-                return@Column
-            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
 
             Text("Chọn phòng", style = MaterialTheme.typography.labelLarge)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -642,6 +923,7 @@ fun CreateInvoiceScreen(
                     }
                 )
             }
+        }
         }
     }
 }

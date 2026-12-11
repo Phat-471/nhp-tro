@@ -470,6 +470,7 @@ fun RoomDetailScreen(
     val scope = rememberCoroutineScope()
     var room by remember { mutableStateOf<RoomEntity?>(null) }
     var contract by remember { mutableStateOf<ContractEntity?>(null) }
+    var contractHistory by remember { mutableStateOf<List<ContractEntity>>(emptyList()) }
     var members by remember { mutableStateOf<List<RoomMemberEntity>>(emptyList()) }
     var serviceConfigs by remember { mutableStateOf<List<RoomServiceConfigItem>>(emptyList()) }
     var showAddMember by remember { mutableStateOf(false) }
@@ -492,6 +493,7 @@ fun RoomDetailScreen(
     LaunchedEffect(roomId) {
         room = repo.getRoom(session.organizationId, roomId)
         contract = repo.getLatestContractForRoom(session.organizationId, roomId)
+        contractHistory = repo.listContractsForRoom(session.organizationId, roomId)
         reloadExtras()
     }
 
@@ -604,6 +606,39 @@ fun RoomDetailScreen(
                             }
                         }
                         Icon(Icons.Filled.ChevronRight, contentDescription = "Mở hợp đồng", tint = RoomCareColors.TextSecondary)
+                    }
+                }
+            }
+
+            val pastContracts = contractHistory.filter { it.id != contract?.id || it.status != "active" }
+            if (pastContracts.isNotEmpty()) {
+                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "Lịch sử hợp đồng (${pastContracts.size})",
+                            fontWeight = FontWeight.Bold,
+                            color = RoomCareColors.NavyHeader
+                        )
+                        pastContracts.forEach { old ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(old.contractCode, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${old.startDate} - ${old.endDate} · Giá ${formatVnd(old.monthlyRent)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RoomCareColors.TextSecondary
+                                    )
+                                }
+                                StatusBadge(
+                                    text = if (old.status == "active") "Hiệu lực" else "Đã thanh lý",
+                                    isSuccess = old.status == "active"
+                                )
+                            }
+                        }
                     }
                 }
             }

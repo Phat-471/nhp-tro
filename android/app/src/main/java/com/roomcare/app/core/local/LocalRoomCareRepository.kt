@@ -1422,6 +1422,12 @@ class LocalRoomCareRepository(
         return dao.getLatestContractForRoom(orgId, roomId)
     }
 
+    suspend fun listContractsForRoom(orgId: String, roomId: String): List<ContractEntity> {
+        return dao.listContracts(orgId)
+            .filter { it.roomId == roomId }
+            .sortedByDescending { it.startDate }
+    }
+
     suspend fun getLatestMeterReading(orgId: String, roomId: String): MeterReadingEntity? {
         return dao.getLatestMeterReading(orgId, roomId)
     }

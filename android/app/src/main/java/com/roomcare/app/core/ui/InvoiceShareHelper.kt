@@ -46,6 +46,57 @@ object InvoiceShareHelper {
         context.startActivity(Intent.createChooser(shareIntent, "Gửi hóa đơn qua Zalo / Ứng dụng khác"))
     }
 
+    fun buildReminderMessage(
+        invoice: InvoiceEntity,
+        settings: OrgSettingsDto?
+    ): String {
+        val remaining = (invoice.totalAmount - invoice.paidAmount).coerceAtLeast(0L)
+        val orgTitle = settings?.name?.ifBlank { "NHP Trọ" } ?: "NHP Trọ"
+        val bankLine = settings?.takeIf { it.bankAccountNo.isNotBlank() }?.let { s ->
+            val bankName = VietnamBanks.findByBin(s.bankBin)?.shortName ?: s.bankBin
+            val ownerName = s.bankAccountName.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            "Chuyển khoản: $bankName - STK ${s.bankAccountNo}$ownerName"
+        }
+        return buildString {
+            appendLine("[$orgTitle] Thông báo tiền phòng ${invoice.roomCode} - Kỳ ${invoice.billingPeriod}")
+            if (invoice.tenantName.isNotBlank()) {
+                appendLine("Khách thuê: ${invoice.tenantName}")
+            }
+            appendLine("• Tiền phòng: ${formatVnd(invoice.rentAmount)}")
+            appendLine("• Tiền điện (${invoice.electricityUsage} kWh): ${formatVnd(invoice.electricityAmount)}")
+            appendLine("• Tiền nước (${invoice.waterUsage}): ${formatVnd(invoice.waterAmount)}")
+            if (invoice.serviceBreakdown.isNotBlank()) {
+                invoice.serviceBreakdown.lines().filter { it.isNotBlank() }.forEach { line ->
+                    appendLine("• $line")
+                }
+            } else if (invoice.otherServiceAmount > 0) {
+                appendLine("• Dịch vụ & phụ phí: ${formatVnd(invoice.otherServiceAmount)}")
+            }
+            appendLine("Tổng hóa đơn: ${formatVnd(invoice.totalAmount)}")
+            if (invoice.paidAmount > 0) {
+                appendLine("Đã thanh toán: ${formatVnd(invoice.paidAmount)}")
+            }
+            appendLine("Cần thanh toán: ${formatVnd(remaining)}")
+            if (!bankLine.isNullOrBlank() && remaining > 0) {
+                appendLine(bankLine)
+                append("Nội dung CK: NHP ${invoice.roomCode} ${invoice.billingPeriod}")
+            }
+        }.trim()
+    }
+
+    fun shareReminderText(
+        context: Context,
+        invoice: InvoiceEntity,
+        settings: OrgSettingsDto?
+    ) {
+        val text = buildReminderMessage(invoice, settings)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Gửi tin nhắn nhắc tiền phòng"))
+    }
+
     private fun renderInvoiceSlipBitmap(
         invoice: InvoiceEntity,
         settings: OrgSettingsDto?,
@@ -62,7 +113,7 @@ object InvoiceShareHelper {
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
 
-        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0D47A1") }
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#06204D") }
         canvas.drawRect(0f, 0f, width.toFloat(), 160f, headerPaint)
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -96,7 +147,7 @@ object InvoiceShareHelper {
         canvas.drawText("Phòng: ${invoice.roomCode}", 48f, y, Paint(labelPaint).apply {
             textSize = 36f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            color = Color.parseColor("#0D47A1")
+            color = Color.parseColor("#06204D")
         })
         if (invoice.tenantName.isNotBlank()) {
             canvas.drawText("Khách: ${invoice.tenantName}", width - 48f, y, Paint(valuePaint).apply {
@@ -141,16 +192,16 @@ object InvoiceShareHelper {
         }
 
         val boxRect = RectF(48f, y, width - 48f, y + 96f)
-        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EAF2FE") }
+        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6F1FF") }
         canvas.drawRoundRect(boxRect, 16f, 16f, boxPaint)
 
         canvas.drawText("CẦN THANH TOÁN", 76f, y + 60f, Paint(labelPaint).apply {
-            color = Color.parseColor("#0D47A1")
+            color = Color.parseColor("#06204D")
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         })
         canvas.drawText(formatVnd(remaining), width - 76f, y + 62f, Paint(valuePaint).apply {
             textSize = 38f
-            color = Color.parseColor("#1565C0")
+            color = Color.parseColor("#0052CC")
         })
         y += 130f
 
