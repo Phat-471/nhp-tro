@@ -1018,7 +1018,7 @@ fun EditRoomScreen(
                 OutlinedTextField(
                     value = tenantPhone,
                     onValueChange = { tenantPhone = it },
-                    label = { Text("SĐT người thuê") },
+                    label = { Text("SĐT người thuê *") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1037,6 +1037,10 @@ fun EditRoomScreen(
                     val floor = floorText.toIntOrNull() ?: 1
                     if (code.isBlank() || price == null || price < 0 || area == null || area <= 0) {
                         errorMessage = "Vui lòng nhập đủ mã phòng, giá thuê và diện tích hợp lệ"
+                        return@Button
+                    }
+                    if (status == "occupied" && tenantPhone.isBlank()) {
+                        errorMessage = "Khi phòng đang thuê, vui lòng nhập SĐT người thuê để tạo hợp đồng"
                         return@Button
                     }
                     scope.launch {

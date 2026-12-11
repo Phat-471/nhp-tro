@@ -453,4 +453,47 @@ class RemoteAuthAndSyncTest {
         val res = repo.login("0922334455", "123456")
         assertEquals("room,payment", res.permissions)
     }
+
+    @Test
+    fun createContractForRoom_andCreateInvoice_recoverOccupiedRoomMissingContract() = runBlocking<Unit> {
+        val dao = SyncMemoryDao()
+        val sessionRef = AtomicReference(
+            UserSession(
+                accessToken = "jwt-owner",
+                userId = "u1",
+                organizationId = "org1",
+                role = "owner",
+                serverUrl = "https://api.nhptro.vn/"
+            )
+        )
+        dao.insertOrganization(OrganizationEntity(id = "org1", name = "Nhà Trọ A", electricityUnitPrice = 3500L, waterUnitPrice = 15000L))
+        dao.insertRoom(RoomEntity(id = "r103", organizationId = "org1", propertyId = "p1", code = "103", basePrice = 4000000L, status = "occupied"))
+
+        val called = mutableListOf<String>()
+        val repo = buildTestRepo(dao, sessionRef) { req ->
+            called.add("${req.method} ${req.url.encodedPath}")
+            when {
+                req.method == "PUT" && req.url.encodedPath == "/api/v1/rooms/r103" -> jsonResponse(
+                    req, 200, """{"id":"r103","property_id":"p1","code":"103","base_price":4000000,"status":"vacant","notes":""}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/tenants" -> jsonResponse(
+                    req, 201, """{"id":"t103","full_name":"Khách 103","phone":"0909123456","id_number":"","notes":""}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/contracts" -> jsonResponse(
+                    req, 201, """{"id":"c103","room_id":"r103","tenant_id":"t103","monthly_rent":4000000,"deposit_amount":4000000,"start_date":"2026-12-11","end_date":"2027-12-11","status":"active"}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/invoices" -> jsonResponse(
+                    req, 201, """{"id":"inv103","contract_id":"c103","room_id":"r103","room_code":"103","billing_period":"2026-12","total_amount":4000000,"paid_amount":0,"status":"issued","qr_payload":"QR103"}"""
+                )
+                else -> jsonResponse(req, 404, """{"error":{"code":"NOT_FOUND","message":"Not found"}}""")
+            }
+        }
+
+        repo.createContractForRoom("org1", "r103", "Khách 103", "0909123456")
+        val inv = repo.createInvoiceForRoom("org1", "r103", "2026-12", 0L)
+        assertEquals("inv103", inv.id)
+        assertTrue(called.contains("PUT /api/v1/rooms/r103"))
+        assertTrue(called.contains("POST /api/v1/contracts"))
+        assertTrue(called.contains("POST /api/v1/invoices"))
+    }
 }

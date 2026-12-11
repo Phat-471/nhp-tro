@@ -1107,6 +1107,64 @@ class LocalRoomCareRepository(
         }
     }
 
+    suspend fun createContractForRoom(
+        orgId: String,
+        roomId: String,
+        tenantName: String,
+        tenantPhone: String,
+        depositAmount: Long = -1L
+    ): ContractEntity {
+        val room = dao.getRoom(orgId, roomId) ?: throw BusinessException("Không tìm thấy phòng")
+        val cleanPhone = tenantPhone.trim()
+        if (cleanPhone.isEmpty()) {
+            throw BusinessException("Vui lòng nhập SĐT người thuê để tạo hợp đồng")
+        }
+        val cleanName = tenantName.trim().ifBlank { "Người thuê ${room.code}" }
+        val resolvedDeposit = if (depositAmount >= 0L) depositAmount else room.basePrice
+
+        val remote = activeRemoteSession()
+        val savedContract = if (remote != null) {
+            try {
+                val api = createApiForUrl(remote.serverUrl, remote.accessToken)
+                if (room.status != "vacant") {
+                    api.updateRoom(roomId, UpdateRoomRequest(room.code, room.basePrice, "vacant", room.notes))
+                }
+                createRemoteContractForRoom(
+                    api = api,
+                    orgId = orgId,
+                    roomId = roomId,
+                    roomCode = room.code,
+                    basePrice = room.basePrice,
+                    depositAmount = resolvedDeposit,
+                    tenantName = cleanName,
+                    tenantPhone = cleanPhone
+                )
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể tạo hợp đồng trên máy chủ.")
+            }
+        } else {
+            ContractEntity(
+                id = UUID.randomUUID().toString(),
+                organizationId = orgId,
+                roomId = roomId,
+                roomCode = room.code,
+                contractCode = "HĐ-${room.code}",
+                tenantName = cleanName,
+                tenantPhone = cleanPhone,
+                monthlyRent = room.basePrice,
+                depositAmount = resolvedDeposit,
+                startDate = LocalDate.now().toString(),
+                endDate = LocalDate.now().plusYears(1).toString(),
+                notes = "Hợp đồng 12 tháng",
+                status = "active"
+            )
+        }
+
+        dao.updateRoom(room.copy(status = "occupied", tenantName = cleanName, tenantPhone = cleanPhone))
+        dao.upsertContract(savedContract)
+        return savedContract
+    }
+
     suspend fun updateContract(
         orgId: String,
         contractId: String,
@@ -1669,8 +1727,22 @@ class LocalRoomCareRepository(
 
         val remoteSession = resolveRemoteCriticalSession()
         if (remoteSession != null) {
-            val contract = dao.getLatestContractForRoom(orgId, roomId)
-                ?: throw BusinessException("Phòng ${preview.room.code} chưa có hợp đồng hiệu lực để chốt hóa đơn trên máy chủ.")
+            var contract = dao.getLatestContractForRoom(orgId, roomId)?.takeIf { it.status == "active" }
+            if (contract == null) {
+                runCatching { syncNow() }
+                contract = dao.getLatestContractForRoom(orgId, roomId)?.takeIf { it.status == "active" }
+            }
+            if (contract == null && preview.room.tenantPhone.isNotBlank()) {
+                contract = createContractForRoom(
+                    orgId = orgId,
+                    roomId = roomId,
+                    tenantName = preview.room.tenantName,
+                    tenantPhone = preview.room.tenantPhone
+                )
+            }
+            if (contract == null) {
+                throw BusinessException("Phòng ${preview.room.code} chưa có hợp đồng hiệu lực. Hãy nhập thông tin người thuê để tạo hợp đồng trước.")
+            }
             val remoteDto = try {
                 val api = createApiForUrl(remoteSession.serverUrl, remoteSession.accessToken)
                 api.createInvoice(

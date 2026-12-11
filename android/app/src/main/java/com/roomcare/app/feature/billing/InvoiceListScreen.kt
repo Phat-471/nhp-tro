@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -354,6 +355,7 @@ fun CreateInvoiceScreen(
     session: UserSession,
     initialRoomId: String? = null,
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     onCreated: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -370,6 +372,12 @@ fun CreateInvoiceScreen(
     var billingPeriod by remember { mutableStateOf(currentMonth.toString()) }
     var otherFeeText by remember { mutableStateOf("0") }
     var preview by remember { mutableStateOf<InvoicePreview?>(null) }
+    var hasActiveContract by remember { mutableStateOf(true) }
+    var zeroUtilityWarning by remember { mutableStateOf(false) }
+    var quickTenantName by remember { mutableStateOf("") }
+    var quickTenantPhone by remember { mutableStateOf("") }
+    var quickDepositText by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isLoadingRooms by remember { mutableStateOf(true) }
 
@@ -380,18 +388,29 @@ fun CreateInvoiceScreen(
         if (selectedRoomId.isBlank() && rooms.isNotEmpty()) {
             selectedRoomId = rooms.first().id
         }
+        val settings = runCatching { repo.getSettings(session.organizationId) }.getOrNull()
+        zeroUtilityWarning = settings != null && (settings.electricityUnitPrice == 0L || settings.waterUnitPrice == 0L)
         isLoadingRooms = false
     }
 
     LaunchedEffect(selectedRoomId, billingPeriod, otherFeeText) {
         if (selectedRoomId.isNotBlank() && billingPeriod.length == 7) {
             try {
-                preview = repo.previewInvoice(
+                val p = repo.previewInvoice(
                     orgId = session.organizationId,
                     roomId = selectedRoomId,
                     billingPeriod = billingPeriod,
                     otherServiceAmount = otherFeeText.toLongOrNull() ?: 0L
                 )
+                preview = p
+                val activeContract = repo.getLatestContractForRoom(session.organizationId, selectedRoomId)
+                    ?.takeIf { it.status == "active" }
+                hasActiveContract = activeContract != null || p.room.tenantPhone.isNotBlank()
+                if (!hasActiveContract) {
+                    quickTenantName = p.room.tenantName
+                    quickTenantPhone = p.room.tenantPhone
+                    quickDepositText = p.room.basePrice.toString()
+                }
                 errorMessage = null
             } catch (e: Exception) {
                 preview = null
@@ -502,6 +521,75 @@ fun CreateInvoiceScreen(
                 }
             }
 
+            if (zeroUtilityWarning) {
+                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = RoomCareColors.WarningText)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Đơn giá điện/nước hiện đang là 0đ",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = RoomCareColors.WarningText
+                            )
+                            Text(
+                                "Vào Cài đặt để nhập giá điện (kWh) và nước nếu muốn tính tiền tự động.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RoomCareColors.TextSecondary
+                            )
+                        }
+                        TextButton(onClick = onOpenSettings) {
+                            Text("Cài đặt")
+                        }
+                    }
+                }
+            }
+
+            if (preview != null && !hasActiveContract) {
+                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Phòng ${preview!!.room.code} chưa có hợp đồng",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = RoomCareColors.NavyHeader
+                        )
+                        Text(
+                            "Nhập nhanh thông tin khách thuê để tạo hợp đồng và chốt hóa đơn ngay:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RoomCareColors.TextSecondary
+                        )
+                        OutlinedTextField(
+                            value = quickTenantName,
+                            onValueChange = { quickTenantName = it },
+                            label = { Text("Tên người thuê") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = quickTenantPhone,
+                            onValueChange = { quickTenantPhone = it },
+                            label = { Text("SĐT người thuê *") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = quickDepositText,
+                            onValueChange = { quickDepositText = it },
+                            label = { Text("Tiền cọc (VND)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
             if (errorMessage != null) {
                 Text(errorMessage!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
             }
@@ -509,7 +597,24 @@ fun CreateInvoiceScreen(
             Button(
                 onClick = {
                     scope.launch {
+                        isSubmitting = true
+                        errorMessage = null
                         try {
+                            if (!hasActiveContract) {
+                                if (quickTenantPhone.isBlank()) {
+                                    errorMessage = "Vui lòng nhập SĐT người thuê để tạo hợp đồng cho phòng ${preview?.room?.code.orEmpty()}"
+                                    isSubmitting = false
+                                    return@launch
+                                }
+                                repo.createContractForRoom(
+                                    orgId = session.organizationId,
+                                    roomId = selectedRoomId,
+                                    tenantName = quickTenantName,
+                                    tenantPhone = quickTenantPhone,
+                                    depositAmount = quickDepositText.toLongOrNull() ?: (preview?.room?.basePrice ?: 0L)
+                                )
+                                hasActiveContract = true
+                            }
                             repo.createInvoiceForRoom(
                                 orgId = session.organizationId,
                                 roomId = selectedRoomId,
@@ -519,14 +624,22 @@ fun CreateInvoiceScreen(
                             onCreated()
                         } catch (e: Exception) {
                             errorMessage = toUserFriendlyError(e, "Không thể tạo hóa đơn. Vui lòng thử lại.")
+                        } finally {
+                            isSubmitting = false
                         }
                     }
                 },
-                enabled = preview != null,
+                enabled = preview != null && !isSubmitting,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
-                Text("Tạo hóa đơn")
+                Text(
+                    when {
+                        isSubmitting -> "Đang xử lý..."
+                        !hasActiveContract -> "Tạo hợp đồng & Lập hóa đơn"
+                        else -> "Tạo hóa đơn"
+                    }
+                )
             }
         }
     }

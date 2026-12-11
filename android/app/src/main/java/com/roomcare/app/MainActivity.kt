@@ -460,6 +460,7 @@ class MainActivity : FragmentActivity() {
                                     session = session,
                                     initialRoomId = targetRoute.roomId,
                                     onBack = { popBack() },
+                                    onOpenSettings = { switchTab(AppRoute.Settings) },
                                     onCreated = {
                                         popBack()
                                         if (backStack.lastOrNull() !is AppRoute.Invoices) {
