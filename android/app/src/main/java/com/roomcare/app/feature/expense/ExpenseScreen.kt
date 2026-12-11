@@ -200,12 +200,12 @@ fun ExpenseScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("Tổng đã thu", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
-                            Text(formatVnd(data.totalCollectedVnd), color = Color(0xFF69F0AE), fontWeight = FontWeight.Bold)
+                            Text("Tổng đã thu", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                            Text(formatVnd(data.totalCollectedVnd), color = RoomCareColors.CyanSoft, fontWeight = FontWeight.Bold)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Tổng chi phí", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelMedium)
-                            Text(formatVnd(data.totalExpenseVnd), color = Color(0xFFFFD180), fontWeight = FontWeight.Bold)
+                            Text("Tổng chi phí", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                            Text(formatVnd(data.totalExpenseVnd), color = RoomCareColors.WarningBg, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -225,7 +225,7 @@ fun ExpenseScreen(
                         val (icon, tint, bg) = when (exp.category) {
                             "repair" -> Triple(Icons.Filled.Build, RoomCareColors.WarningText, RoomCareColors.WarningBg)
                             "utility" -> Triple(Icons.Filled.Bolt, RoomCareColors.PrimaryBlue, RoomCareColors.PrimarySoft)
-                            else -> Triple(Icons.Filled.Receipt, Color(0xFF5E35B1), Color(0xFFEDE7F6))
+                            else -> Triple(Icons.Filled.Receipt, RoomCareColors.PurpleText, RoomCareColors.PurpleBg)
                         }
                         NhpCard(modifier = Modifier.fillMaxWidth()) {
                             Row(

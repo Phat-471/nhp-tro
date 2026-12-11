@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -270,29 +271,49 @@ class MainActivity : FragmentActivity() {
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(stringResource(R.string.app_locked_title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            if (biometricError != null) {
-                                Text(biometricError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
-                                Spacer(modifier = Modifier.height(12.dp))
-                            }
-                            Button(onClick = {
-                                promptBiometric(
-                                    onSuccess = { isUnlocked = true; biometricError = null },
-                                    onError = { msg -> biometricError = msg }
-                                )
-                            }) {
-                                Text(stringResource(R.string.app_locked_unlock_button))
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            androidx.compose.material3.TextButton(onClick = {
-                                scope.launch {
-                                    sessionStore.clear()
-                                    backStack.clear()
-                                    backStack.add(AppRoute.Home)
+                            com.roomcare.app.core.ui.NhpAccentCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                borderColor = RoomCareColors.SilverBorder
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        stringResource(R.string.app_locked_title),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = RoomCareColors.NavyHeader
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    if (biometricError != null) {
+                                        Text(
+                                            biometricError!!,
+                                            color = RoomCareColors.ErrorText,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                    }
+                                    com.roomcare.app.core.ui.NhpPrimaryButton(
+                                        text = stringResource(R.string.app_locked_unlock_button),
+                                        onClick = {
+                                            promptBiometric(
+                                                onSuccess = { isUnlocked = true; biometricError = null },
+                                                onError = { msg -> biometricError = msg }
+                                            )
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    androidx.compose.material3.TextButton(onClick = {
+                                        scope.launch {
+                                            sessionStore.clear()
+                                            backStack.clear()
+                                            backStack.add(AppRoute.Home)
+                                        }
+                                    }) {
+                                        Text("Đăng xuất tài khoản", color = RoomCareColors.TextSecondary)
+                                    }
                                 }
-                            }) {
-                                Text("Đăng xuất tài khoản")
                             }
                         }
                     }
@@ -322,7 +343,7 @@ class MainActivity : FragmentActivity() {
                         bottomBar = {
                             if (showBottomBar) {
                                 Column {
-                                    HorizontalDivider(color = RoomCareColors.BorderLight)
+                                    HorizontalDivider(color = RoomCareColors.SilverBorder.copy(alpha = 0.7f))
                                     NavigationBar(containerColor = Color.White) {
                                         NavigationBarItem(
                                             selected = current is AppRoute.Home,

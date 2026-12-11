@@ -5,31 +5,35 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-// Royal Blue & Cyan palette matching both the approved reference UI and the NHP logo
+// Deep Sapphire, Cobalt Royal Blue, Electric Sky Cyan & Metallic Silver palette matching Desktop\logo.png
 object RoomCareColors {
-    val NavyHeader = Color(0xFF0D47A1)
-    val PrimaryBlue = Color(0xFF1565C0)
-    val AccentCyan = Color(0xFF0091EA)
-    val PrimarySoft = Color(0xFFEAF2FE)
-    val Background = Color(0xFFF4F7FB)
+    val NavyHeader = Color(0xFF06204D)
+    val SapphireMid = Color(0xFF08327A)
+    val PrimaryBlue = Color(0xFF0052CC)
+    val AccentCyan = Color(0xFF00B4F0)
+    val PrimarySoft = Color(0xFFE6F1FF)
+    val CyanSoft = Color(0xFFE0F5FE)
+    val Background = Color(0xFFF5F8FC)
     val Surface = Color(0xFFFFFFFF)
-    val TextPrimary = Color(0xFF162032)
-    val TextSecondary = Color(0xFF64748B)
+    val SurfaceSubtle = Color(0xFFEEF3F9)
+    val TextPrimary = Color(0xFF0F172A)
+    val TextSecondary = Color(0xFF475569)
+    val SilverBorder = Color(0xFFCBD5E1)
     val BorderLight = Color(0xFFE2E8F0)
-    val SuccessBg = Color(0xFFE6F4EA)
-    val SuccessText = Color(0xFF1E8E3E)
-    val InfoBg = Color(0xFFE3F2FD)
-    val InfoText = Color(0xFF1565C0)
-    val WarningBg = Color(0xFFFFF3E0)
-    val WarningText = Color(0xFFEF6C00)
-    val ErrorBg = Color(0xFFFFEBEE)
-    val ErrorText = Color(0xFFC62828)
-    val TealBg = Color(0xFFE0F2F1)
-    val TealText = Color(0xFF00695C)
+    val SuccessBg = Color(0xFFD1FAE5)
+    val SuccessText = Color(0xFF047857)
+    val InfoBg = Color(0xFFE0F2FE)
+    val InfoText = Color(0xFF0369A1)
+    val WarningBg = Color(0xFFFEF3C7)
+    val WarningText = Color(0xFFB45309)
+    val ErrorBg = Color(0xFFFEE2E2)
+    val ErrorText = Color(0xFFB91C1C)
+    val TealBg = Color(0xFFCCFBF1)
+    val TealText = Color(0xFF0F766E)
     val PurpleBg = Color(0xFFF3E8FF)
     val PurpleText = Color(0xFF6B21A8)
-    val IndigoBg = Color(0xFFE8EAF6)
-    val IndigoText = Color(0xFF283593)
+    val IndigoBg = Color(0xFFE0E7FF)
+    val IndigoText = Color(0xFF3730A3)
 }
 
 private val RoomCareLightColors = lightColorScheme(
@@ -39,15 +43,18 @@ private val RoomCareLightColors = lightColorScheme(
     onPrimaryContainer = RoomCareColors.NavyHeader,
     secondary = RoomCareColors.NavyHeader,
     onSecondary = Color.White,
-    secondaryContainer = RoomCareColors.PrimarySoft,
+    secondaryContainer = RoomCareColors.CyanSoft,
     onSecondaryContainer = RoomCareColors.NavyHeader,
+    tertiary = RoomCareColors.AccentCyan,
+    onTertiary = Color.White,
     background = RoomCareColors.Background,
     onBackground = RoomCareColors.TextPrimary,
     surface = RoomCareColors.Surface,
     onSurface = RoomCareColors.TextPrimary,
-    surfaceVariant = Color(0xFFF1F5F9),
+    surfaceVariant = RoomCareColors.SurfaceSubtle,
     onSurfaceVariant = RoomCareColors.TextSecondary,
-    outline = RoomCareColors.BorderLight,
+    outline = RoomCareColors.SilverBorder,
+    outlineVariant = RoomCareColors.BorderLight,
     error = RoomCareColors.ErrorText,
     onError = Color.White
 )

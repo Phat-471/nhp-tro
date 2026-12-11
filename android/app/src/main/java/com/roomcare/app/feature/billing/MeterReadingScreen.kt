@@ -176,15 +176,15 @@ fun MeterReadingScreen(
                 val unit = if (isElec) "kWh" else "m³"
                 val usage = ((newVal.toIntOrNull() ?: 0) - (oldVal.toIntOrNull() ?: 0)).coerceAtLeast(0)
 
-                Card(
+                com.roomcare.app.core.ui.NhpAccentCard(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = RoomCareColors.Surface)
+                    borderColor = RoomCareColors.SilverBorder
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = if (isElec) "Chỉ số điện hiện tại" else "Chỉ số nước hiện tại",
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = RoomCareColors.NavyHeader
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(

@@ -1,6 +1,8 @@
 package com.roomcare.app.feature.home
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +34,9 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +64,7 @@ import com.roomcare.app.core.local.LocalRoomCareRepository
 import com.roomcare.app.core.local.UserSession
 import com.roomcare.app.core.ui.ErrorStateView
 import com.roomcare.app.core.ui.NhpCard
+import com.roomcare.app.core.ui.NhpSectionHeader
 import com.roomcare.app.core.ui.formatVnd
 import com.roomcare.app.core.ui.toUserFriendlyError
 import com.roomcare.app.ui.theme.RoomCareColors
@@ -146,7 +151,7 @@ fun OwnerHomeScreen(
                 onClick = onOpenInvoices
             )
 
-            Text("Tình hình vận hành", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            NhpSectionHeader(title = "Tình hình vận hành")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 OverviewTile(
                     icon = Icons.Filled.MeetingRoom,
@@ -186,7 +191,7 @@ fun OwnerHomeScreen(
                 )
             }
 
-            Text("Thao tác nhanh", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            NhpSectionHeader(title = "Thao tác nhanh")
             val quickActions = buildList {
                 if (session.hasPermission("room")) {
                     add(QuickActionSpec(Icons.Filled.AddHome, "Thêm phòng", RoomCareColors.InfoBg, RoomCareColors.PrimaryBlue, onQuickAddRoom))
@@ -216,7 +221,7 @@ fun OwnerHomeScreen(
                 }
             }
 
-            Text("Việc cần xử lý", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            NhpSectionHeader(title = "Việc cần xử lý")
             NhpCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     val hasAnyTask = data.pendingPaymentCount > 0 ||
@@ -296,6 +301,7 @@ private fun HomeHeader(
         modifier = Modifier.fillMaxWidth(),
         color = RoomCareColors.NavyHeader
     ) {
+        Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -312,7 +318,8 @@ private fun HomeHeader(
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(RoomCareColors.AccentCyan),
+                        .background(RoomCareColors.AccentCyan)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -356,6 +363,11 @@ private fun HomeHeader(
                 }
             }
         }
+        HorizontalDivider(
+            thickness = 1.5.dp,
+            color = RoomCareColors.AccentCyan.copy(alpha = 0.75f)
+        )
+        }
     }
 }
 
@@ -370,7 +382,8 @@ private fun CollectionSummary(
     Surface(
         modifier = Modifier.fillMaxWidth().clickable { onClick() },
         shape = RoundedCornerShape(16.dp),
-        color = RoomCareColors.PrimaryBlue
+        color = RoomCareColors.PrimaryBlue,
+        border = BorderStroke(1.dp, RoomCareColors.AccentCyan.copy(alpha = 0.5f))
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(

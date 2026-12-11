@@ -75,6 +75,7 @@ import com.roomcare.app.core.ui.EmptyStateView
 import com.roomcare.app.core.ui.ErrorStateView
 import com.roomcare.app.core.ui.InvoiceShareHelper
 import com.roomcare.app.core.ui.NavyTopBar
+import com.roomcare.app.core.ui.NhpAccentCard
 import com.roomcare.app.core.ui.NhpCard
 import com.roomcare.app.core.ui.QrCodeImage
 import com.roomcare.app.core.ui.ScreenSkeletonList
@@ -494,7 +495,7 @@ fun CreateInvoiceScreen(
                         InvoiceLineRow(Icons.Filled.Bolt, RoomCareColors.WarningText, "Điện (${p.electricityUsage} kWh)", formatVnd(p.electricityAmount))
                         InvoiceLineRow(
                             Icons.Filled.WaterDrop,
-                            Color(0xFF0288D1),
+                            RoomCareColors.AccentCyan,
                             if (p.waterIsFixed) "Nước (cố định)" else "Nước (${p.waterUsage} m³)",
                             formatVnd(p.waterAmount)
                         )
@@ -505,7 +506,7 @@ fun CreateInvoiceScreen(
                             }
                         }
                         if (p.otherServiceAmount > 0) {
-                            InvoiceLineRow(Icons.Filled.Build, Color(0xFF5E35B1), "Phụ phí thêm", formatVnd(p.otherServiceAmount))
+                            InvoiceLineRow(Icons.Filled.Build, RoomCareColors.PurpleText, "Phụ phí thêm", formatVnd(p.otherServiceAmount))
                         }
                         HorizontalDivider(color = RoomCareColors.BorderLight)
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -753,28 +754,39 @@ fun PaymentScreen(
             }
 
             if (selectedMethod == "bank_transfer") {
-                NhpCard(modifier = Modifier.fillMaxWidth()) {
+                NhpAccentCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = RoomCareColors.SilverBorder
+                ) {
                     Column(
                         modifier = Modifier.padding(16.dp).fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Quét mã VietQR để chuyển đúng số tiền", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
+                        Text(
+                            "Quét mã VietQR để chuyển đúng số tiền",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = RoomCareColors.NavyHeader
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                         if (invoice.qrPayload.isNotBlank()) {
                             QrCodeImage(payload = invoice.qrPayload, size = 200.dp)
                             settings?.let { s ->
                                 val bankName = VietnamBanks.findByBin(s.bankBin)?.shortName ?: s.bankBin
                                 Spacer(modifier = Modifier.height(8.dp))
-                                Text("$bankName · ${s.bankAccountNo}", fontWeight = FontWeight.SemiBold)
+                                Text("$bankName · ${s.bankAccountNo}", fontWeight = FontWeight.SemiBold, color = RoomCareColors.NavyHeader)
                                 if (s.bankAccountName.isNotBlank()) {
                                     Text(s.bankAccountName, style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
                                 }
                             }
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(onClick = { InvoiceShareHelper.shareInvoiceImage(context, invoice, settings) }) {
-                                Icon(Icons.Filled.Share, contentDescription = "Chia sẻ hóa đơn và QR", modifier = Modifier.size(20.dp))
+                            OutlinedButton(
+                                onClick = { InvoiceShareHelper.shareInvoiceImage(context, invoice, settings) },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, RoomCareColors.PrimaryBlue)
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Chia sẻ hóa đơn và QR", tint = RoomCareColors.PrimaryBlue, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Gửi hóa đơn & QR qua Zalo")
+                                Text("Gửi hóa đơn & QR qua Zalo", color = RoomCareColors.PrimaryBlue)
                             }
                         } else {
                             Text(

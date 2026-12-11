@@ -200,11 +200,16 @@ fun ManagePropertiesAndRoomsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (properties.size > 1) {
+                    val chipColors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = RoomCareColors.PrimarySoft,
+                        selectedLabelColor = RoomCareColors.PrimaryBlue
+                    )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
                             FilterChip(
                                 selected = selectedPropertyId.isEmpty(),
                                 onClick = { selectedPropertyId = "" },
+                                colors = chipColors,
                                 label = { Text("Tất cả khu") }
                             )
                         }
@@ -212,6 +217,7 @@ fun ManagePropertiesAndRoomsScreen(
                             FilterChip(
                                 selected = selectedPropertyId == prop.id,
                                 onClick = { selectedPropertyId = prop.id },
+                                colors = chipColors,
                                 label = { Text("${prop.name} (${prop.roomCount})") }
                             )
                         }

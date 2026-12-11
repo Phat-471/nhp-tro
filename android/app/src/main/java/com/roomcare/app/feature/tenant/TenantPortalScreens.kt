@@ -115,7 +115,7 @@ fun TenantHomeScreen(
             Spacer(modifier = Modifier.height(14.dp))
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = RoomCareColors.Surface)
             ) {
                 Row(
@@ -125,12 +125,21 @@ fun TenantHomeScreen(
                 ) {
                     Column {
                         Text("Phòng của bạn", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
-                        Text(room?.code ?: "Chưa gắn phòng", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            room?.code ?: "Chưa gắn phòng",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = RoomCareColors.NavyHeader
+                        )
                     }
                     StatusBadge(text = "Đang thuê", isSuccess = true)
                 }
             }
         }
+        HorizontalDivider(
+            thickness = 1.5.dp,
+            color = RoomCareColors.AccentCyan.copy(alpha = 0.75f)
+        )
 
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -140,7 +149,12 @@ fun TenantHomeScreen(
                 QuickActionTile(Icons.Filled.Notifications, "Thông báo", Modifier.weight(1f)) { onOpenNotifications() }
             }
 
-            Text("Hóa đơn gần đây", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Hóa đơn gần đây",
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                color = RoomCareColors.NavyHeader
+            )
             if (recentInvoices.isEmpty()) {
                 NhpCard(modifier = Modifier.fillMaxWidth()) {
                     Text("Chưa có hóa đơn.", modifier = Modifier.padding(16.dp), color = RoomCareColors.TextSecondary)

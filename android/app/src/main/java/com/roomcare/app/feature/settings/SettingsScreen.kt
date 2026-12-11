@@ -315,8 +315,8 @@ private fun SettingsMenuPage(
                     if (session.role == "owner") {
                         SettingsMenuItem(
                             icon = Icons.Filled.Group,
-                            iconTint = Color(0xFF5E35B1),
-                            iconBg = Color(0xFFEDE7F6),
+                            iconTint = RoomCareColors.IndigoText,
+                            iconBg = RoomCareColors.IndigoBg,
                             label = "Nhân viên & Phân quyền",
                             onClick = onOpenStaff
                         )
@@ -347,8 +347,8 @@ private fun SettingsMenuPage(
                         HorizontalDivider(color = RoomCareColors.BorderLight)
                         SettingsMenuItem(
                             icon = Icons.Filled.Backup,
-                            iconTint = Color(0xFF00796B),
-                            iconBg = Color(0xFFE0F2F1),
+                            iconTint = RoomCareColors.TealText,
+                            iconBg = RoomCareColors.TealBg,
                             label = "Sao lưu, Khôi phục & Nhắc lịch",
                             onClick = onOpenBackup
                         )
@@ -374,8 +374,8 @@ private fun SettingsMenuPage(
                     HorizontalDivider(color = RoomCareColors.BorderLight)
                     SettingsMenuItem(
                         icon = Icons.Filled.Notifications,
-                        iconTint = Color(0xFF6A1B9A),
-                        iconBg = Color(0xFFF3E5F5),
+                        iconTint = RoomCareColors.PurpleText,
+                        iconBg = RoomCareColors.PurpleBg,
                         label = "Thông báo",
                         onClick = onOpenNotifications
                     )
@@ -398,8 +398,8 @@ private fun SettingsMenuPage(
                     HorizontalDivider(color = RoomCareColors.BorderLight)
                     SettingsMenuItem(
                         icon = Icons.Filled.Info,
-                        iconTint = Color(0xFF00838F),
-                        iconBg = Color(0xFFE0F7FA),
+                        iconTint = RoomCareColors.AccentCyan,
+                        iconBg = RoomCareColors.CyanSoft,
                         label = "Giới thiệu ứng dụng",
                         onClick = onOpenAbout
                     )

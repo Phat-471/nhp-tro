@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -203,13 +204,37 @@ fun LoginScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Phiên bản ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RoomCareColors.TextSecondary
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = RoomCareColors.CyanSoft,
+                        border = BorderStroke(1.dp, RoomCareColors.SilverBorder)
+                    ) {
+                        Text(
+                            text = "Phiên bản ${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = RoomCareColors.NavyHeader,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                 } else {
                     val isRegister = step == AuthStep.REGISTER
+                    com.roomcare.app.core.ui.NhpAccentCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = RoomCareColors.SilverBorder
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = if (isRegister) "Đăng ký Chủ trọ" else "Đăng nhập tài khoản",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = RoomCareColors.NavyHeader,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
                     if (isRegister) {
                         OutlinedTextField(
                             value = orgName,
@@ -338,6 +363,7 @@ fun LoginScreen(
                         },
                         enabled = !isLoading,
                         shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = RoomCareColors.PrimaryBlue),
                         modifier = Modifier.fillMaxWidth().height(50.dp)
                     ) {
                         if (isLoading) {
@@ -347,7 +373,7 @@ fun LoginScreen(
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Text(if (isRegister) "Tạo tài khoản Chủ trọ" else "Đăng nhập")
+                            Text(if (isRegister) "Tạo tài khoản Chủ trọ" else "Đăng nhập", fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -362,6 +388,8 @@ fun LoginScreen(
                     }
                     TextButton(onClick = { step = AuthStep.WELCOME; errorMessage = null }) {
                         Text("Quay lại", color = RoomCareColors.TextSecondary)
+                    }
+                        }
                     }
                 }
             }
