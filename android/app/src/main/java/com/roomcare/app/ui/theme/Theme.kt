@@ -24,6 +24,12 @@ object RoomCareColors {
     val WarningText = Color(0xFFEF6C00)
     val ErrorBg = Color(0xFFFFEBEE)
     val ErrorText = Color(0xFFC62828)
+    val TealBg = Color(0xFFE0F2F1)
+    val TealText = Color(0xFF00695C)
+    val PurpleBg = Color(0xFFF3E8FF)
+    val PurpleText = Color(0xFF6B21A8)
+    val IndigoBg = Color(0xFFE8EAF6)
+    val IndigoText = Color(0xFF283593)
 }
 
 private val RoomCareLightColors = lightColorScheme(

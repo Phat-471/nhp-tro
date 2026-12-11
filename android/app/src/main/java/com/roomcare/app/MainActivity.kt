@@ -381,7 +381,8 @@ class MainActivity : FragmentActivity() {
                                         onOpenInvoices = { switchTab(AppRoute.Invoices) },
                                         onOpenExpenses = { navigateTo(AppRoute.Expenses) },
                                         onOpenMaintenance = { navigateTo(AppRoute.MaintenanceRequests) },
-                                        onOpenStaff = { navigateTo(AppRoute.StaffManagement) }
+                                        onOpenStaff = { navigateTo(AppRoute.StaffManagement) },
+                                        onOpenSettings = { switchTab(AppRoute.Settings) }
                                     )
                                 } else {
                                     TenantHomeScreen(

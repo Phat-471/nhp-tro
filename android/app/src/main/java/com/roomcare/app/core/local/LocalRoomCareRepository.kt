@@ -64,7 +64,14 @@ data class DashboardSummary(
     val occupiedRoomCount: Int,
     val tenantCount: Int,
     val monthInvoiceCount: Int,
-    val recentActivities: List<NotificationEntity>
+    val recentActivities: List<NotificationEntity>,
+    val vacantRoomCount: Int = 0,
+    val unpaidInvoiceCount: Int = 0,
+    val unpaidTotalVnd: Long = 0L,
+    val pendingPaymentCount: Int = 0,
+    val openMaintenanceCount: Int = 0,
+    val hasMissingUtilityPrices: Boolean = false,
+    val organizationName: String = ""
 )
 
 data class PropertyItem(
@@ -549,11 +556,18 @@ class LocalRoomCareRepository(
         if (activeRemoteSession() != null) {
             runCatching { syncNow() }
         }
+        val org = dao.getOrganization(orgId)
         val rooms = dao.listRooms(orgId, "")
         val invoices = dao.listInvoices(orgId)
+        val pendingPayments = dao.listPendingPayments(orgId)
+        val maintenance = dao.listMaintenanceRequests(orgId, "")
         val notifications = dao.listNotifications(orgId, "").take(4)
 
         val occupiedCount = rooms.count { it.status == "occupied" }
+        val vacantCount = rooms.count { it.status == "vacant" }
+        val unpaidInvoices = invoices.filter { it.status != "paid" }
+        val unpaidTotal = unpaidInvoices.sumOf { (it.totalAmount - it.paidAmount).coerceAtLeast(0L) }
+        val openMaintenanceCount = maintenance.count { it.status != "resolved" }
         val totalExpected = invoices.sumOf { it.totalAmount }
         val totalCollected = invoices.sumOf { it.paidAmount }
 
@@ -564,7 +578,14 @@ class LocalRoomCareRepository(
             occupiedRoomCount = occupiedCount,
             tenantCount = occupiedCount,
             monthInvoiceCount = invoices.size,
-            recentActivities = notifications
+            recentActivities = notifications,
+            vacantRoomCount = vacantCount,
+            unpaidInvoiceCount = unpaidInvoices.size,
+            unpaidTotalVnd = unpaidTotal,
+            pendingPaymentCount = pendingPayments.size,
+            openMaintenanceCount = openMaintenanceCount,
+            hasMissingUtilityPrices = org != null && (org.electricityUnitPrice == 0L || org.waterUnitPrice == 0L),
+            organizationName = org?.name.orEmpty()
         )
     }
 

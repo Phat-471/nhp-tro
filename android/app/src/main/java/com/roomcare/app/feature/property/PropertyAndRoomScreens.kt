@@ -253,25 +253,38 @@ fun ManagePropertiesAndRoomsScreen(
                                 modifier = Modifier.padding(12.dp).fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val roomToneBg = when (room.status) {
+                                    "occupied" -> RoomCareColors.SuccessBg
+                                    "vacant" -> RoomCareColors.InfoBg
+                                    else -> RoomCareColors.WarningBg
+                                }
+                                val roomToneFg = when (room.status) {
+                                    "occupied" -> RoomCareColors.SuccessText
+                                    "vacant" -> RoomCareColors.PrimaryBlue
+                                    else -> RoomCareColors.WarningText
+                                }
                                 Box(
                                     modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(RoomCareColors.PrimarySoft),
+                                        .size(52.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(roomToneBg),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Filled.Apartment,
                                         contentDescription = null,
-                                        tint = RoomCareColors.PrimaryBlue,
-                                        modifier = Modifier.size(28.dp)
+                                        tint = roomToneFg,
+                                        modifier = Modifier.size(26.dp)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(room.code, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                    val occupantText = if (room.status == "occupied" && room.tenantName.isNotBlank()) {
+                                        " · ${room.tenantName}"
+                                    } else ""
                                     Text(
-                                        "Tầng ${room.floorNumber} · ${room.areaSqm}m²",
+                                        "Tầng ${room.floorNumber} · ${room.areaSqm}m²$occupantText",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = RoomCareColors.TextSecondary
                                     )
