@@ -133,6 +133,38 @@ func CalculateInvoice(in InvoiceCalculationInput) (InvoiceCalculationResult, err
 	}, nil
 }
 
+// CalculateProratedRent computes integer VND rent when a tenant moves in or out mid-month.
+func CalculateProratedRent(monthlyRent int64, activeDays int, totalMonthDays int, mode string) int64 {
+	if monthlyRent <= 0 {
+		return 0
+	}
+	switch mode {
+	case "actual_days":
+		if totalMonthDays <= 0 {
+			return monthlyRent
+		}
+		clamped := activeDays
+		if clamped <= 0 {
+			return 0
+		}
+		if clamped >= totalMonthDays {
+			return monthlyRent
+		}
+		return (monthlyRent * int64(clamped)) / int64(totalMonthDays)
+	case "fixed_30":
+		clamped := activeDays
+		if clamped <= 0 {
+			return 0
+		}
+		if clamped >= 30 {
+			return monthlyRent
+		}
+		return (monthlyRent * int64(clamped)) / 30
+	default:
+		return monthlyRent
+	}
+}
+
 // BuildVietQRPayload builds a NAPAS247/EMVCo QR payload with exact VND amount and purpose.
 func BuildVietQRPayload(bankBIN, accountNo string, amountVND int64, purpose string) string {
 	bankBIN = strings.TrimSpace(bankBIN)

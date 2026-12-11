@@ -27,6 +27,7 @@ type Settings struct {
 	BankBIN               string `json:"bank_bin"`
 	BankAccountNo         string `json:"bank_account_no"`
 	BankAccountName       string `json:"bank_account_name"`
+	ProrateMode           string `json:"prorate_mode"`
 }
 
 type updateSettingsRequest struct {
@@ -39,6 +40,7 @@ type updateSettingsRequest struct {
 	BankBIN              string `json:"bank_bin"`
 	BankAccountNo        string `json:"bank_account_no"`
 	BankAccountName      string `json:"bank_account_name"`
+	ProrateMode          string `json:"prorate_mode"`
 }
 
 // GetSettings returns the authenticated organization's billing and QR configuration.
@@ -52,12 +54,13 @@ func (h *Handler) GetSettings(w http.ResponseWriter, r *http.Request) {
 	var s Settings
 	err := h.db.QueryRow(r.Context(), `
 		SELECT id, name, billing_day, electricity_unit_price, water_billing_mode, water_unit_price,
-		       bank_bin, bank_account_no, bank_account_name
+		       bank_bin, bank_account_no, bank_account_name, prorate_mode
 		FROM organizations
 		WHERE id = $1
 	`, claims.OrganizationID).Scan(
 		&s.OrganizationID, &s.Name, &s.BillingDay, &s.ElectricityUnitPrice,
 		&s.WaterBillingMode, &s.WaterUnitPrice, &s.BankBIN, &s.BankAccountNo, &s.BankAccountName,
+		&s.ProrateMode,
 	)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tải cài đặt tổ chức")
@@ -98,6 +101,14 @@ func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Chế độ tính nước phải là fixed_per_room hoặc per_cubic_meter")
 		return
 	}
+	prorateMode := strings.TrimSpace(req.ProrateMode)
+	if prorateMode == "" {
+		prorateMode = "full_month"
+	}
+	if prorateMode != "full_month" && prorateMode != "actual_days" && prorateMode != "fixed_30" {
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Chế độ tính lẻ ngày phải là full_month, actual_days hoặc fixed_30")
+		return
+	}
 
 	_, err := h.db.Exec(r.Context(), `
 		UPDATE organizations
@@ -109,11 +120,13 @@ func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		    bank_bin = $7,
 		    bank_account_no = $8,
 		    bank_account_name = $9,
+		    prorate_mode = $10,
 		    updated_at = NOW()
 		WHERE id = $1
 	`, claims.OrganizationID, req.Name, req.BillingDay, req.ElectricityUnitPrice,
 		req.WaterBillingMode, req.WaterUnitPrice,
 		strings.TrimSpace(req.BankBIN), strings.TrimSpace(req.BankAccountNo), strings.TrimSpace(req.BankAccountName),
+		prorateMode,
 	)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể cập nhật cài đặt")

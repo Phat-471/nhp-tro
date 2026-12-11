@@ -1,5 +1,7 @@
 package com.roomcare.app.core.local
 
+import android.content.Context
+import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.roomcare.app.core.local.db.ContractEntity
@@ -17,6 +19,7 @@ import com.roomcare.app.core.local.db.RoomMemberEntity
 import com.roomcare.app.core.local.db.RoomServiceEntity
 import com.roomcare.app.core.local.db.ServiceEntity
 import com.roomcare.app.core.local.db.UserEntity
+import com.roomcare.app.core.network.AdjustInvoiceRequest
 import com.roomcare.app.core.network.ApiClient
 import com.roomcare.app.core.network.ApiErrorParser
 import com.roomcare.app.core.network.ApiHttpException
@@ -32,6 +35,7 @@ import com.roomcare.app.core.network.CreateRoomRequest
 import com.roomcare.app.core.network.CreateServiceRequest
 import com.roomcare.app.core.network.CreateStaffRequest
 import com.roomcare.app.core.network.CreateTenantRequest
+import com.roomcare.app.core.network.ImageUploadHelper
 import com.roomcare.app.core.network.LoginRequest
 import com.roomcare.app.core.network.MeterReadingRequest
 import com.roomcare.app.core.network.OrgSettingsDto
@@ -2227,6 +2231,7 @@ class LocalRoomCareRepository(
                             roomCode = mr.roomCode,
                             title = mr.title,
                             description = mr.description,
+                            photoUrl = mr.photoUrl,
                             status = mr.status,
                             createdAtMillis = System.currentTimeMillis()
                         )
@@ -2246,18 +2251,25 @@ class LocalRoomCareRepository(
         roomId: String,
         roomCode: String,
         title: String,
-        description: String
+        description: String,
+        photoUrl: String = ""
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) throw BusinessException("Tiêu đề sự cố không được để trống")
         val cleanDesc = description.trim()
+        val cleanPhoto = photoUrl.trim()
         var syncedRemotely = false
         var reqId = UUID.randomUUID().toString()
         val remote = activeRemoteSession()
         if (remote != null) {
             try {
                 val created = createApiForUrl(remote.serverUrl, remote.accessToken).createMaintenanceRequest(
-                    CreateMaintenanceRequest(roomId = roomId, title = cleanTitle, description = cleanDesc)
+                    CreateMaintenanceRequest(
+                        roomId = roomId,
+                        title = cleanTitle,
+                        description = cleanDesc,
+                        photoUrl = cleanPhoto
+                    )
                 )
                 reqId = created.id
                 syncedRemotely = true
@@ -2275,6 +2287,7 @@ class LocalRoomCareRepository(
                 roomCode = roomCode,
                 title = cleanTitle,
                 description = cleanDesc,
+                photoUrl = cleanPhoto,
                 status = "pending",
                 createdAtMillis = System.currentTimeMillis()
             )
@@ -2346,6 +2359,54 @@ class LocalRoomCareRepository(
         sb.appendLine("Tong chi phi,$totalExpense")
         sb.appendLine("Lai rong,${totalIncome - totalExpense}")
         return sb.toString()
+    }
+
+    suspend fun uploadImageIfConnected(context: Context, uriString: String): String {
+        val clean = uriString.trim()
+        if (clean.isBlank() || clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            return clean
+        }
+        val remote = activeRemoteSession() ?: return clean
+        return runCatching {
+            val api = createApiForUrl(remote.serverUrl, remote.accessToken)
+            ImageUploadHelper.uploadImage(context, api, Uri.parse(clean))
+        }.getOrElse { clean }
+    }
+
+    suspend fun adjustInvoice(orgId: String, invoiceId: String, deltaAmount: Long, reason: String) {
+        val cleanReason = reason.trim()
+        if (deltaAmount == 0L || cleanReason.isEmpty()) {
+            throw BusinessException("Vui lòng nhập số tiền điều chỉnh khác 0 và lý do")
+        }
+        val inv = dao.getInvoice(orgId, invoiceId) ?: throw BusinessException("Không tìm thấy hóa đơn")
+        val remoteSession = resolveRemoteCriticalSession()
+        var newTotal = (inv.totalAmount + deltaAmount).coerceAtLeast(0L)
+        var newStatus = when {
+            inv.paidAmount >= newTotal -> "paid"
+            inv.paidAmount > 0 -> "partial"
+            else -> "issued"
+        }
+        if (remoteSession != null) {
+            try {
+                val resp = createApiForUrl(remoteSession.serverUrl, remoteSession.accessToken).adjustInvoice(
+                    invoiceId = invoiceId,
+                    request = AdjustInvoiceRequest(deltaAmount = deltaAmount, reason = cleanReason)
+                )
+                newTotal = resp.totalAmount
+                newStatus = resp.status
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể điều chỉnh hóa đơn trên máy chủ.")
+            }
+        }
+        val noteLine = "Điều chỉnh (${if (deltaAmount > 0) "+" else ""}${formatVnd(deltaAmount)}): $cleanReason"
+        val updatedBreakdown = if (inv.serviceBreakdown.isBlank()) noteLine else "${inv.serviceBreakdown}\n$noteLine"
+        dao.updateInvoice(
+            inv.copy(
+                totalAmount = newTotal,
+                status = newStatus,
+                serviceBreakdown = updatedBreakdown
+            )
+        )
     }
 
     suspend fun submitRepairRequest(orgId: String, roomCode: String, content: String) {

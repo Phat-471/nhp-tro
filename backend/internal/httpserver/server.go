@@ -58,16 +58,22 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 		mux.HandleFunc("DELETE /api/v1/admin/apk-files/{filename}", appMetaHandler.RequireAdmin(handleAPKDelete(resolvedApkDir)))
 	}
 
+	resolvedMediaDir := resolveWritableMediaDir(resolvedApkDir)
+	if resolvedMediaDir != "" {
+		mux.HandleFunc("GET /uploads/images/{filename}", handleImageServe(resolvedMediaDir))
+	}
+
 	if db != nil {
 		authHandler := auth.NewHandler(db, jwtSecret)
 		orgHandler := org.NewHandler(db)
 		propHandler := property.NewHandler(db)
 		tenantHandler := tenant.NewHandler(db)
 		billingHandler := billing.NewHandler(db)
+		authLimiter := middleware.NewRateLimiter(20, 5*time.Minute)
 
-		// Public auth & anonymous telemetry routes
-		mux.HandleFunc("POST /api/v1/auth/register-owner", authHandler.RegisterOwner)
-		mux.HandleFunc("POST /api/v1/auth/login", authHandler.Login)
+		// Public auth & anonymous telemetry routes (rate-limited for brute-force protection)
+		mux.HandleFunc("POST /api/v1/auth/register-owner", authLimiter.Middleware(authHandler.RegisterOwner))
+		mux.HandleFunc("POST /api/v1/auth/login", authLimiter.Middleware(authHandler.Login))
 		mux.HandleFunc("POST /api/v1/app/telemetry", appMetaHandler.RecordTelemetry)
 
 		// Admin dashboard APIs protected by ADMIN_TOKEN
@@ -117,12 +123,16 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 		protected.HandleFunc("POST /api/v1/meter-readings", billingHandler.RecordMeterReading)
 		protected.HandleFunc("GET /api/v1/invoices", billingHandler.ListInvoices)
 		protected.HandleFunc("POST /api/v1/invoices", billingHandler.CreateInvoice)
+		protected.HandleFunc("POST /api/v1/invoices/{id}/adjust", billingHandler.AdjustInvoice)
 		protected.HandleFunc("POST /api/v1/payments", billingHandler.CreatePayment)
 		protected.HandleFunc("POST /api/v1/payments/{id}/approve", billingHandler.ApprovePayment)
 		protected.HandleFunc("POST /api/v1/payments/{id}/reject", billingHandler.RejectPayment)
 		protected.HandleFunc("GET /api/v1/expenses", billingHandler.ListExpenses)
 		protected.HandleFunc("POST /api/v1/expenses", billingHandler.CreateExpense)
 		protected.HandleFunc("DELETE /api/v1/expenses/{id}", billingHandler.DeleteExpense)
+		if resolvedMediaDir != "" {
+			protected.HandleFunc("POST /api/v1/uploads/image", handleImageUpload(resolvedMediaDir))
+		}
 
 		mux.Handle("/api/v1/", middleware.RequireActiveSession(jwtSecret, db, protected))
 	}
@@ -305,7 +315,9 @@ func (g *gzipResponseWriter) Write(b []byte) (int, error) {
 
 func gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") || strings.HasPrefix(r.URL.Path, "/downloads/") {
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") ||
+			strings.HasPrefix(r.URL.Path, "/downloads/") ||
+			strings.HasPrefix(r.URL.Path, "/uploads/") {
 			next.ServeHTTP(w, r)
 			return
 		}

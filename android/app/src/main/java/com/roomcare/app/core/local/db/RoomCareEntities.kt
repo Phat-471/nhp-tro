@@ -14,7 +14,8 @@ data class OrganizationEntity(
     val waterUnitPrice: Long = 15000,
     val bankBin: String = "",
     val bankAccountNo: String = "",
-    val bankAccountName: String = ""
+    val bankAccountName: String = "",
+    val prorateMode: String = "full_month"
 )
 
 @Entity(
@@ -138,6 +139,7 @@ data class MaintenanceRequestEntity(
     val roomCode: String,
     val title: String,
     val description: String = "",
+    val photoUrl: String = "",
     val status: String = "pending", // pending | in_progress | resolved
     val createdAtMillis: Long
 )

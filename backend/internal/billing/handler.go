@@ -40,6 +40,7 @@ type recordMeterReadingRequest struct {
 	ElectricityNew int    `json:"electricity_new"`
 	WaterOld       int    `json:"water_old"`
 	WaterNew       int    `json:"water_new"`
+	MeterPhotoURL  string `json:"meter_photo_url"`
 }
 
 type createInvoiceRequest struct {
@@ -163,19 +164,20 @@ func (h *Handler) RecordMeterReading(w http.ResponseWriter, r *http.Request) {
 
 	var readingID string
 	err := h.db.QueryRow(r.Context(), `
-		INSERT INTO meter_readings (organization_id, room_id, billing_period, electricity_old, electricity_new, water_old, water_new, recorded_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO meter_readings (organization_id, room_id, billing_period, electricity_old, electricity_new, water_old, water_new, meter_photo_url, recorded_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (room_id, billing_period)
 		DO UPDATE SET electricity_old = EXCLUDED.electricity_old,
 		              electricity_new = EXCLUDED.electricity_new,
 		              water_old = EXCLUDED.water_old,
 		              water_new = EXCLUDED.water_new,
+		              meter_photo_url = CASE WHEN EXCLUDED.meter_photo_url <> '' THEN EXCLUDED.meter_photo_url ELSE meter_readings.meter_photo_url END,
 		              recorded_by = EXCLUDED.recorded_by,
 		              recorded_at = NOW()
 		WHERE meter_readings.organization_id = $1
 		RETURNING id
 	`, claims.OrganizationID, req.RoomID, req.BillingPeriod,
-		req.ElectricityOld, req.ElectricityNew, req.WaterOld, req.WaterNew, claims.UserID).
+		req.ElectricityOld, req.ElectricityNew, req.WaterOld, req.WaterNew, strings.TrimSpace(req.MeterPhotoURL), claims.UserID).
 		Scan(&readingID)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "METER_SAVE_FAILED", "Không thể lưu chỉ số điện nước")
@@ -703,4 +705,96 @@ func (h *Handler) DeleteExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]string{"deleted": expID})
+}
+
+// AdjustInvoice records an audit-logged +/- adjustment to an issued invoice and updates its status.
+func (h *Handler) AdjustInvoice(w http.ResponseWriter, r *http.Request) {
+	claims, ok := middleware.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Thiếu thông tin xác thực")
+		return
+	}
+	if claims.Role != "owner" && claims.Role != "staff" {
+		httpx.WriteError(w, http.StatusForbidden, "FORBIDDEN", "Không có quyền điều chỉnh hóa đơn")
+		return
+	}
+
+	invoiceID := r.PathValue("id")
+	var req struct {
+		DeltaAmount int64  `json:"delta_amount"`
+		Reason      string `json:"reason"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil || req.DeltaAmount == 0 || strings.TrimSpace(req.Reason) == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Vui lòng nhập số tiền điều chỉnh khác 0 và lý do")
+		return
+	}
+
+	tx, err := h.db.Begin(r.Context())
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể khởi tạo giao dịch")
+		return
+	}
+	defer func() { _ = tx.Rollback(r.Context()) }()
+
+	var currentTotal, paidAmount int64
+	var currentStatus string
+	err = tx.QueryRow(r.Context(), `
+		SELECT total_amount, paid_amount, status
+		FROM invoices
+		WHERE id = $1 AND organization_id = $2
+		FOR UPDATE
+	`, invoiceID, claims.OrganizationID).Scan(&currentTotal, &paidAmount, &currentStatus)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpx.WriteError(w, http.StatusNotFound, "INVOICE_NOT_FOUND", "Không tìm thấy hóa đơn")
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Lỗi tải hóa đơn")
+		return
+	}
+	if currentStatus == "cancelled" {
+		httpx.WriteError(w, http.StatusConflict, "INVOICE_CANCELLED", "Không thể điều chỉnh hóa đơn đã hủy")
+		return
+	}
+
+	newTotal := currentTotal + req.DeltaAmount
+	if newTotal < 0 {
+		newTotal = 0
+	}
+	newStatus := "issued"
+	if paidAmount >= newTotal {
+		newStatus = "paid"
+	} else if paidAmount > 0 {
+		newStatus = "partial"
+	}
+
+	_, err = tx.Exec(r.Context(), `
+		INSERT INTO invoice_adjustments (organization_id, invoice_id, delta_amount, reason, created_by)
+		VALUES ($1, $2, $3, $4, $5)
+	`, claims.OrganizationID, invoiceID, req.DeltaAmount, strings.TrimSpace(req.Reason), claims.UserID)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể lưu lịch sử điều chỉnh")
+		return
+	}
+
+	_, err = tx.Exec(r.Context(), `
+		UPDATE invoices SET total_amount = $3, status = $4, updated_at = NOW()
+		WHERE id = $1 AND organization_id = $2
+	`, invoiceID, claims.OrganizationID, newTotal, newStatus)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể cập nhật hóa đơn")
+		return
+	}
+
+	if err := tx.Commit(r.Context()); err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể hoàn tất điều chỉnh hóa đơn")
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"invoice_id":   invoiceID,
+		"total_amount": newTotal,
+		"paid_amount":  paidAmount,
+		"status":       newStatus,
+	})
 }

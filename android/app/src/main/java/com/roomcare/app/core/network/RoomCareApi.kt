@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import com.roomcare.app.core.ui.BusinessException
 import okhttp3.Interceptor
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import retrofit2.HttpException
 import retrofit2.Retrofit
@@ -12,9 +13,11 @@ import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.io.IOException
@@ -247,6 +250,7 @@ data class MaintenanceDto(
     @SerializedName("room_code") val roomCode: String,
     val title: String,
     val description: String = "",
+    @SerializedName("photo_url") val photoUrl: String = "",
     val status: String
 )
 
@@ -257,7 +261,27 @@ data class MaintenanceListResponse(
 data class CreateMaintenanceRequest(
     @SerializedName("room_id") val roomId: String,
     val title: String,
-    val description: String = ""
+    val description: String = "",
+    @SerializedName("photo_url") val photoUrl: String = ""
+)
+
+data class ImageUploadResponse(
+    val filename: String = "",
+    val path: String = "",
+    val url: String = "",
+    @SerializedName("size_bytes") val sizeBytes: Long = 0
+)
+
+data class AdjustInvoiceRequest(
+    @SerializedName("delta_amount") val deltaAmount: Long,
+    val reason: String
+)
+
+data class AdjustInvoiceResponse(
+    @SerializedName("invoice_id") val invoiceId: String,
+    @SerializedName("total_amount") val totalAmount: Long,
+    @SerializedName("paid_amount") val paidAmount: Long,
+    val status: String
 )
 
 data class UpdateMaintenanceStatusRequest(
@@ -552,6 +576,16 @@ interface RoomCareApi {
 
     @POST("api/v1/invoices")
     suspend fun createInvoice(@Body request: CreateInvoiceRequest): InvoiceDto
+
+    @POST("api/v1/invoices/{id}/adjust")
+    suspend fun adjustInvoice(
+        @Path("id") invoiceId: String,
+        @Body request: AdjustInvoiceRequest
+    ): AdjustInvoiceResponse
+
+    @Multipart
+    @POST("api/v1/uploads/image")
+    suspend fun uploadImage(@Part image: MultipartBody.Part): ImageUploadResponse
 
     @POST("api/v1/payments")
     suspend fun createPayment(

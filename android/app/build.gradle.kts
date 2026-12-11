@@ -16,7 +16,8 @@ val keystoreProps = Properties().apply {
 val releaseApiUrl: String = (project.findProperty("API_RELEASE_URL") as? String)
     ?.trim()
     ?.ifBlank { null }
-    ?: "https://api.nhptro.vn/"
+    ?: "http://180.93.36.222:18080/"
+val releaseEnforceHttps: Boolean = releaseApiUrl.startsWith("https://", ignoreCase = true)
 
 android {
     namespace = "com.roomcare.app"
@@ -26,8 +27,8 @@ android {
         applicationId = "com.roomcare.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.0.12"
+        versionCode = 14
+        versionName = "1.0.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -52,7 +53,7 @@ android {
         release {
             buildConfigField("String", "API_BASE_URL", "\"$releaseApiUrl\"")
             buildConfigField("Boolean", "REQUIRE_REMOTE_SYNC", "true")
-            buildConfigField("Boolean", "ENFORCE_HTTPS", "true")
+            buildConfigField("Boolean", "ENFORCE_HTTPS", releaseEnforceHttps.toString())
             if (keystorePropsFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }

@@ -87,3 +87,18 @@ func TestBuildVietQRPayload(t *testing.T) {
 		t.Fatalf("unexpected short payload: %s", qr)
 	}
 }
+
+func TestCalculateProratedRent(t *testing.T) {
+	if got := CalculateProratedRent(3000000, 15, 31, "full_month"); got != 3000000 {
+		t.Fatalf("full_month expected 3000000, got %d", got)
+	}
+	if got := CalculateProratedRent(3000000, 15, 30, "actual_days"); got != 1500000 {
+		t.Fatalf("actual_days expected 1500000, got %d", got)
+	}
+	if got := CalculateProratedRent(3000000, 10, 31, "fixed_30"); got != 1000000 {
+		t.Fatalf("fixed_30 expected 1000000, got %d", got)
+	}
+	if got := CalculateProratedRent(3000000, 31, 31, "actual_days"); got != 3000000 {
+		t.Fatalf("full days actual_days expected 3000000, got %d", got)
+	}
+}

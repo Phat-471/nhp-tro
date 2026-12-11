@@ -1,5 +1,8 @@
 package com.roomcare.app.feature.operations
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,11 +16,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -41,7 +46,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -51,6 +61,7 @@ import com.roomcare.app.core.local.UserSession
 import com.roomcare.app.core.local.db.MaintenanceRequestEntity
 import com.roomcare.app.core.local.db.RoomEntity
 import com.roomcare.app.core.local.db.UserEntity
+import com.roomcare.app.core.network.ImageUploadHelper
 import com.roomcare.app.core.ui.BadgeTone
 import com.roomcare.app.core.ui.EmptyStateView
 import com.roomcare.app.core.ui.NavyTopBar
@@ -261,12 +272,14 @@ fun MaintenanceRequestsScreen(
     session: UserSession,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isTenant = session.role == "tenant"
     var tenantRoom by remember { mutableStateOf<RoomEntity?>(null) }
     var requests by remember { mutableStateOf<List<MaintenanceRequestEntity>>(emptyList()) }
     var statusFilter by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var previewPhotoUrl by remember { mutableStateOf<String?>(null) }
 
     fun load() {
         scope.launch {
@@ -335,6 +348,12 @@ fun MaintenanceRequestsScreen(
                                 if (req.description.isNotBlank()) {
                                     Text(req.description, style = MaterialTheme.typography.bodySmall, color = RoomCareColors.TextSecondary)
                                 }
+                                if (req.photoUrl.isNotBlank()) {
+                                    TextButton(onClick = { previewPhotoUrl = req.photoUrl }) {
+                                        Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                                        Text("  Xem ảnh sự cố")
+                                    }
+                                }
                                 if (!isTenant && session.hasPermission("maintenance") && req.status != "resolved") {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -365,27 +384,87 @@ fun MaintenanceRequestsScreen(
     if (showCreateDialog && tenantRoom != null) {
         var title by remember { mutableStateOf("") }
         var desc by remember { mutableStateOf("") }
+        var localPhotoUri by remember { mutableStateOf("") }
+        var isSubmitting by remember { mutableStateOf(false) }
+        val photoPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.GetContent()
+        ) { uri ->
+            if (uri != null) localPhotoUri = uri.toString()
+        }
         AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
+            onDismissRequest = { if (!isSubmitting) showCreateDialog = false },
             title = { Text("Gửi yêu cầu sửa chữa") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Sự cố (VD: Hỏng vòi nước) *") }, singleLine = true)
                     OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Mô tả chi tiết") })
+                    OutlinedButton(onClick = { photoPicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Filled.PhotoCamera, contentDescription = null)
+                        Text(if (localPhotoUri.isBlank()) "  Đính kèm ảnh sự cố (tùy chọn)" else "  Đã chọn ảnh (chạm để đổi)")
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    if (title.isNotBlank()) {
-                        scope.launch {
-                            repo.createMaintenanceRequest(session.organizationId, tenantRoom!!.id, tenantRoom!!.code, title, desc)
-                            showCreateDialog = false
-                            load()
+                Button(
+                    enabled = !isSubmitting,
+                    onClick = {
+                        if (title.isNotBlank()) {
+                            isSubmitting = true
+                            scope.launch {
+                                try {
+                                    val uploadedUrl = if (localPhotoUri.isNotBlank()) {
+                                        repo.uploadImageIfConnected(context, localPhotoUri)
+                                    } else ""
+                                    repo.createMaintenanceRequest(
+                                        orgId = session.organizationId,
+                                        roomId = tenantRoom!!.id,
+                                        roomCode = tenantRoom!!.code,
+                                        title = title,
+                                        description = desc,
+                                        photoUrl = uploadedUrl
+                                    )
+                                    showCreateDialog = false
+                                    load()
+                                } finally {
+                                    isSubmitting = false
+                                }
+                            }
                         }
                     }
-                }) { Text("Gửi") }
+                ) { Text(if (isSubmitting) "Đang gửi..." else "Gửi") }
             },
-            dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Hủy") } }
+            dismissButton = { TextButton(enabled = !isSubmitting, onClick = { showCreateDialog = false }) { Text("Hủy") } }
+        )
+    }
+
+    if (previewPhotoUrl != null) {
+        var bitmap by remember(previewPhotoUrl) { mutableStateOf<ImageBitmap?>(null) }
+        var loading by remember(previewPhotoUrl) { mutableStateOf(true) }
+        LaunchedEffect(previewPhotoUrl) {
+            loading = true
+            bitmap = ImageUploadHelper.loadBitmap(context, previewPhotoUrl!!)?.asImageBitmap()
+            loading = false
+        }
+        AlertDialog(
+            onDismissRequest = { previewPhotoUrl = null },
+            title = { Text("Ảnh sự cố", fontWeight = FontWeight.Bold) },
+            text = {
+                if (loading) {
+                    Text("Đang tải ảnh...", color = RoomCareColors.TextSecondary)
+                } else if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap!!,
+                        contentDescription = "Ảnh sự cố",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    Text("Không thể tải ảnh.", color = RoomCareColors.TextSecondary)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewPhotoUrl = null }) { Text("Đóng") }
+            }
         )
     }
 }

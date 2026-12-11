@@ -3,13 +3,14 @@ package com.roomcare.app.feature.billing
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.graphics.BitmapFactory
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import com.roomcare.app.core.network.ImageUploadHelper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -126,6 +127,7 @@ fun InvoiceListScreen(
     var filterTab by remember { mutableIntStateOf(0) } // 0 = Tất cả, 1 = Chưa thu, 2 = Đã thu
     var searchQuery by remember { mutableStateOf("") }
     var previewProofUri by remember { mutableStateOf<String?>(null) }
+    var adjustingInvoice by remember { mutableStateOf<InvoiceEntity?>(null) }
 
     fun copyReminder(inv: InvoiceEntity) {
         val msg = InvoiceShareHelper.buildReminderMessage(inv, settings)
@@ -453,6 +455,19 @@ fun InvoiceListScreen(
                             }
                         }
                     }
+                    if (session.role != "tenant" && session.hasPermission("payment") && inv.status != "cancelled") {
+                        OutlinedButton(
+                            onClick = {
+                                adjustingInvoice = inv
+                                selectedForDetail = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Điều chỉnh hóa đơn (+/-)")
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -468,28 +483,106 @@ fun InvoiceListScreen(
         )
     }
 
-    if (previewProofUri != null) {
-        val bitmap = remember(previewProofUri) {
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(previewProofUri))?.use { stream ->
-                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+    if (adjustingInvoice != null) {
+        val targetInv = adjustingInvoice!!
+        var isAddition by remember { mutableStateOf(false) }
+        var amountText by remember { mutableStateOf("") }
+        var reasonText by remember { mutableStateOf("") }
+        var adjError by remember { mutableStateOf<String?>(null) }
+        var isSubmittingAdj by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { adjustingInvoice = null },
+            title = { Text("Điều chỉnh hóa đơn ${targetInv.roomCode}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isAddition,
+                            onClick = { isAddition = false },
+                            label = { Text("Giảm trừ (-)") }
+                        )
+                        FilterChip(
+                            selected = isAddition,
+                            onClick = { isAddition = true },
+                            label = { Text("Cộng thêm (+)") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("Số tiền (VND)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reasonText,
+                        onValueChange = { reasonText = it },
+                        label = { Text("Lý do điều chỉnh *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (adjError != null) {
+                        Text(adjError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-            }.getOrNull()
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmittingAdj,
+                    onClick = {
+                        val absVal = amountText.toLongOrNull() ?: 0L
+                        if (absVal <= 0 || reasonText.isBlank()) {
+                            adjError = "Nhập số tiền > 0 và lý do điều chỉnh"
+                            return@Button
+                        }
+                        val delta = if (isAddition) absVal else -absVal
+                        isSubmittingAdj = true
+                        scope.launch {
+                            try {
+                                repo.adjustInvoice(session.organizationId, targetInv.id, delta, reasonText)
+                                adjustingInvoice = null
+                                load()
+                            } catch (e: Exception) {
+                                adjError = toUserFriendlyError(e, "Không thể điều chỉnh hóa đơn.")
+                            } finally {
+                                isSubmittingAdj = false
+                            }
+                        }
+                    }
+                ) { Text(if (isSubmittingAdj) "Đang lưu..." else "Lưu điều chỉnh") }
+            },
+            dismissButton = {
+                TextButton(onClick = { adjustingInvoice = null }) { Text("Hủy") }
+            }
+        )
+    }
+
+    if (previewProofUri != null) {
+        var bitmap by remember(previewProofUri) { mutableStateOf<ImageBitmap?>(null) }
+        var loadingImg by remember(previewProofUri) { mutableStateOf(true) }
+        LaunchedEffect(previewProofUri) {
+            loadingImg = true
+            bitmap = ImageUploadHelper.loadBitmap(context, previewProofUri!!)?.asImageBitmap()
+            loadingImg = false
         }
         AlertDialog(
             onDismissRequest = { previewProofUri = null },
             title = { Text("Ảnh biên lai chuyển khoản", fontWeight = FontWeight.Bold) },
             text = {
-                if (bitmap != null) {
+                if (loadingImg) {
+                    Text("Đang tải ảnh...", color = RoomCareColors.TextSecondary)
+                } else if (bitmap != null) {
                     Image(
-                        bitmap = bitmap,
+                        bitmap = bitmap!!,
                         contentDescription = "Ảnh biên lai chuyển khoản",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(10.dp))
                     )
                 } else {
                     Text(
-                        "Không thể đọc ảnh từ đường dẫn thiết bị (${previewProofUri}). Người thuê gửi ảnh từ máy khác vui lòng đối chiếu biến động số dư hoặc yêu cầu gửi qua Zalo.",
+                        "Không thể tải ảnh từ đường dẫn (${previewProofUri}). Vui lòng kiểm tra lại kết nối hoặc yêu cầu gửi ảnh qua Zalo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = RoomCareColors.TextSecondary
                     )
@@ -1168,30 +1261,43 @@ fun PaymentScreen(
                 Text(errorMessage!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
             }
 
+            var isSubmittingPay by remember { mutableStateOf(false) }
+
             Button(
+                enabled = !isSubmittingPay,
                 onClick = {
                     val payAmt = payAmountText.toLongOrNull()
                     if (payAmt == null || payAmt <= 0 || payAmt > remaining) {
                         errorMessage = "Số tiền phải từ 1đ đến ${formatVnd(remaining)}"
                         return@Button
                     }
+                    isSubmittingPay = true
                     scope.launch {
                         try {
                             if (isTenant) {
-                                repo.submitTenantTransfer(session.organizationId, invoice.id, payAmt, proofImageUri)
+                                val uploadedProofUrl = if (proofImageUri.isNotBlank()) {
+                                    repo.uploadImageIfConnected(context, proofImageUri)
+                                } else ""
+                                repo.submitTenantTransfer(session.organizationId, invoice.id, payAmt, uploadedProofUrl)
                             } else {
                                 repo.recordPayment(session.organizationId, invoice.id, payAmt, selectedMethod)
                             }
                             onPaid()
                         } catch (e: Exception) {
                             errorMessage = toUserFriendlyError(e, "Không thể ghi nhận thanh toán. Vui lòng thử lại.")
+                        } finally {
+                            isSubmittingPay = false
                         }
                     }
                 },
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
-                Text(if (isTenant) "Gửi xác nhận đã chuyển khoản" else "Xác nhận thanh toán")
+                Text(
+                    if (isSubmittingPay) "Đang gửi..."
+                    else if (isTenant) "Gửi xác nhận đã chuyển khoản"
+                    else "Xác nhận thanh toán"
+                )
             }
         }
     }

@@ -66,6 +66,7 @@ type MaintenanceDto struct {
 	RoomCode    string `json:"room_code"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
+	PhotoURL    string `json:"photo_url"`
 	Status      string `json:"status"`
 }
 
@@ -362,7 +363,16 @@ func (h *Handler) CheckoutRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = tx.Exec(r.Context(), `UPDATE contracts SET status = 'ended', updated_at = NOW() WHERE id = $1`, contractID)
+	netRefund := CalculateCheckoutNetRefund(depositHeld, unpaidDebt, req.ExtraDamageFee)
+	_, err = tx.Exec(r.Context(), `
+		UPDATE contracts
+		SET status = 'ended',
+		    checkout_damage_fee = $2,
+		    checkout_unpaid_offset = $3,
+		    checkout_refund_amount = $4,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, contractID, req.ExtraDamageFee, unpaidDebt, netRefund)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Lỗi đóng hợp đồng")
 		return
@@ -379,7 +389,6 @@ func (h *Handler) CheckoutRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	netRefund := CalculateCheckoutNetRefund(depositHeld, unpaidDebt, req.ExtraDamageFee)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"room_id":          roomID,
 		"deposit_held":     depositHeld,
@@ -397,7 +406,7 @@ func (h *Handler) ListMaintenanceRequests(w http.ResponseWriter, r *http.Request
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT mr.id, mr.room_id, rm.code, mr.title, mr.description, mr.status
+		SELECT mr.id, mr.room_id, rm.code, mr.title, mr.description, mr.photo_url, mr.status
 		FROM maintenance_requests mr
 		JOIN rooms rm ON rm.id = mr.room_id
 		WHERE mr.organization_id = $1
@@ -413,7 +422,7 @@ func (h *Handler) ListMaintenanceRequests(w http.ResponseWriter, r *http.Request
 	items := make([]MaintenanceDto, 0)
 	for rows.Next() {
 		var m MaintenanceDto
-		if err := rows.Scan(&m.ID, &m.RoomID, &m.RoomCode, &m.Title, &m.Description, &m.Status); err != nil {
+		if err := rows.Scan(&m.ID, &m.RoomID, &m.RoomCode, &m.Title, &m.Description, &m.PhotoURL, &m.Status); err != nil {
 			httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Lỗi đọc dữ liệu sửa chữa")
 			return
 		}
@@ -432,6 +441,7 @@ func (h *Handler) CreateMaintenanceRequest(w http.ResponseWriter, r *http.Reques
 		RoomID      string `json:"room_id"`
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		PhotoURL    string `json:"photo_url"`
 	}
 	if err := httpx.DecodeJSON(r, &req); err != nil || req.RoomID == "" || strings.TrimSpace(req.Title) == "" {
 		httpx.WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "Thiếu phòng hoặc tiêu đề sự cố")
@@ -440,10 +450,10 @@ func (h *Handler) CreateMaintenanceRequest(w http.ResponseWriter, r *http.Reques
 
 	var id string
 	err := h.db.QueryRow(r.Context(), `
-		INSERT INTO maintenance_requests (organization_id, room_id, submitted_by, title, description)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO maintenance_requests (organization_id, room_id, submitted_by, title, description, photo_url)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id
-	`, claims.OrganizationID, req.RoomID, claims.UserID, strings.TrimSpace(req.Title), strings.TrimSpace(req.Description)).Scan(&id)
+	`, claims.OrganizationID, req.RoomID, claims.UserID, strings.TrimSpace(req.Title), strings.TrimSpace(req.Description), strings.TrimSpace(req.PhotoURL)).Scan(&id)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "MAINTENANCE_CREATE_FAILED", "Không thể tạo yêu cầu sửa chữa")
 		return
