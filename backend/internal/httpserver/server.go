@@ -47,12 +47,15 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 
 	appMetaHandler := appmeta.NewHandler(db, adminToken)
 	mux.HandleFunc("GET /admin", appMetaHandler.ServeAdminDashboard)
+	mux.HandleFunc("GET /admin/logo.png", appMetaHandler.ServeLogo)
 	mux.HandleFunc("GET /api/v1/app/version", appMetaHandler.CheckAppVersion)
 
 	resolvedApkDir := resolveWritableAPKDir(apkDir)
 	if resolvedApkDir != "" {
 		mux.HandleFunc("GET /downloads/{filename}", handleAPKDownload(resolvedApkDir))
 		mux.HandleFunc("POST /api/v1/admin/upload-apk", appMetaHandler.RequireAdmin(handleAPKUpload(resolvedApkDir)))
+		mux.HandleFunc("GET /api/v1/admin/apk-files", appMetaHandler.RequireAdmin(handleAPKList(resolvedApkDir)))
+		mux.HandleFunc("DELETE /api/v1/admin/apk-files/{filename}", appMetaHandler.RequireAdmin(handleAPKDelete(resolvedApkDir)))
 	}
 
 	if db != nil {
@@ -69,6 +72,10 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 
 		// Admin dashboard APIs protected by ADMIN_TOKEN
 		mux.HandleFunc("GET /api/v1/admin/overview", appMetaHandler.RequireAdmin(appMetaHandler.AdminOverview))
+		mux.HandleFunc("GET /api/v1/admin/devices", appMetaHandler.RequireAdmin(appMetaHandler.ListDevices))
+		mux.HandleFunc("GET /api/v1/admin/devices/{installId}/events", appMetaHandler.RequireAdmin(appMetaHandler.ListDeviceEvents))
+		mux.HandleFunc("GET /api/v1/admin/organizations", appMetaHandler.RequireAdmin(appMetaHandler.ListOrganizations))
+		mux.HandleFunc("GET /api/v1/admin/errors", appMetaHandler.RequireAdmin(appMetaHandler.ListErrorEvents))
 		mux.HandleFunc("GET /api/v1/admin/releases", appMetaHandler.RequireAdmin(appMetaHandler.ListReleases))
 		mux.HandleFunc("POST /api/v1/admin/releases", appMetaHandler.RequireAdmin(appMetaHandler.UpsertRelease))
 		mux.HandleFunc("PATCH /api/v1/admin/releases/{versionCode}", appMetaHandler.RequireAdmin(appMetaHandler.UpdateReleaseStatus))
@@ -208,6 +215,58 @@ func handleAPKUpload(baseDir string) http.HandlerFunc {
 			"sha256":       hex.EncodeToString(hasher.Sum(nil)),
 			"size_bytes":   written,
 		})
+	}
+}
+
+func handleAPKList(baseDir string) http.HandlerFunc {
+	type apkFileItem struct {
+		Filename   string `json:"filename"`
+		SizeBytes  int64  `json:"size_bytes"`
+		ModifiedAt string `json:"modified_at"`
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		entries, err := os.ReadDir(baseDir)
+		if err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "READ_ERROR", "Không thể đọc thư mục APK")
+			return
+		}
+		items := make([]apkFileItem, 0)
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".apk") {
+				continue
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				continue
+			}
+			items = append(items, apkFileItem{
+				Filename:   entry.Name(),
+				SizeBytes:  info.Size(),
+				ModifiedAt: info.ModTime().UTC().Format(time.RFC3339),
+			})
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	}
+}
+
+func handleAPKDelete(baseDir string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rawName := r.PathValue("filename")
+		cleanName := filepath.Base(rawName)
+		if cleanName == "." || cleanName == "/" || cleanName != rawName || !strings.HasSuffix(strings.ToLower(cleanName), ".apk") {
+			httpx.WriteError(w, http.StatusBadRequest, "INVALID_FILE", "Tên file APK không hợp lệ")
+			return
+		}
+		fullPath := filepath.Join(baseDir, cleanName)
+		if err := os.Remove(fullPath); err != nil {
+			if os.IsNotExist(err) {
+				httpx.WriteError(w, http.StatusNotFound, "NOT_FOUND", "Không tìm thấy tệp APK")
+				return
+			}
+			httpx.WriteError(w, http.StatusInternalServerError, "DELETE_ERROR", "Không thể xóa tệp APK")
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"deleted": cleanName})
 	}
 }
 

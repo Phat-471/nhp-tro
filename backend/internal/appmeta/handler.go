@@ -3,24 +3,35 @@ package appmeta
 import (
 	"crypto/subtle"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/roomcare/backend/internal/httpx"
 )
 
+type authAttemptBucket struct {
+	failures int
+	until    time.Time
+}
+
 type Handler struct {
 	db         *pgxpool.Pool
 	adminToken string
+	authMu     sync.Mutex
+	authFail   map[string]authAttemptBucket
 }
 
 func NewHandler(db *pgxpool.Pool, adminToken string) *Handler {
 	return &Handler{
 		db:         db,
 		adminToken: strings.TrimSpace(adminToken),
+		authFail:   make(map[string]authAttemptBucket),
 	}
 }
 
@@ -106,16 +117,34 @@ type DeviceDetailItem struct {
 	LastSeenAt       string `json:"last_seen_at"`
 }
 
+type DailyActivityPoint struct {
+	Date          string `json:"date"`
+	ActiveDevices int    `json:"active_devices"`
+	AppOpens      int    `json:"app_opens"`
+	APKDownloads  int    `json:"apk_downloads"`
+}
+
+type NetworkCount struct {
+	NetworkType string `json:"network_type"`
+	Count       int    `json:"count"`
+}
+
 type OverviewStats struct {
-	TotalInstalls    int                `json:"total_installs"`
-	DAU24h           int                `json:"dau_24h"`
-	MAU30d           int                `json:"mau_30d"`
-	APKDownloads     int                `json:"apk_downloads"`
-	Errors7d         int                `json:"errors_7d"`
-	VersionBreakdown []VersionCount     `json:"version_breakdown"`
-	DeviceBreakdown  []DeviceCount      `json:"device_breakdown"`
-	RecentInstalls   []DeviceDetailItem `json:"recent_installs"`
-	RecentErrors     []ErrorEventItem   `json:"recent_errors"`
+	TotalInstalls    int                    `json:"total_installs"`
+	DAU24h           int                    `json:"dau_24h"`
+	MAU30d           int                    `json:"mau_30d"`
+	APKDownloads     int                    `json:"apk_downloads"`
+	Errors7d         int                    `json:"errors_7d"`
+	TotalOrgs        int                    `json:"total_orgs"`
+	TotalRooms       int                    `json:"total_rooms"`
+	OccupiedRooms    int                    `json:"occupied_rooms"`
+	TotalInvoices    int                    `json:"total_invoices"`
+	DailyActivity    []DailyActivityPoint   `json:"daily_activity"`
+	NetworkBreakdown []NetworkCount         `json:"network_breakdown"`
+	VersionBreakdown []VersionCount         `json:"version_breakdown"`
+	DeviceBreakdown  []DeviceCount          `json:"device_breakdown"`
+	RecentInstalls   []DeviceDetailItem     `json:"recent_installs"`
+	RecentErrors     []ErrorEventItem       `json:"recent_errors"`
 }
 
 func IsValidEventType(eventType string) bool {
@@ -184,12 +213,41 @@ func IsUpdateAvailable(latestCode, currentCode int) bool {
 	return latestCode > currentCode
 }
 
+func clientIPKey(r *http.Request) string {
+	if fwd := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); fwd != "" {
+		if idx := strings.IndexByte(fwd, ','); idx > 0 {
+			fwd = strings.TrimSpace(fwd[:idx])
+		}
+		if fwd != "" {
+			return fwd
+		}
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
 func (h *Handler) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if len(h.adminToken) < 16 {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "ADMIN_NOT_CONFIGURED", "Máy chủ chưa cấu hình ADMIN_TOKEN (>= 16 ký tự)")
 			return
 		}
+		ipKey := clientIPKey(r)
+		now := time.Now()
+		h.authMu.Lock()
+		if len(h.authFail) > 1000 {
+			h.authFail = make(map[string]authAttemptBucket)
+		}
+		if bucket, exists := h.authFail[ipKey]; exists && bucket.until.After(now) {
+			h.authMu.Unlock()
+			httpx.WriteError(w, http.StatusTooManyRequests, "TOO_MANY_ATTEMPTS", "Nhập sai quá nhiều lần. Vui lòng thử lại sau 5 phút.")
+			return
+		}
+		h.authMu.Unlock()
+
 		candidate := strings.TrimSpace(r.Header.Get("X-Admin-Token"))
 		if candidate == "" {
 			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
@@ -198,9 +256,21 @@ func (h *Handler) RequireAdmin(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 		if subtle.ConstantTimeCompare([]byte(candidate), []byte(h.adminToken)) != 1 {
+			h.authMu.Lock()
+			b := h.authFail[ipKey]
+			b.failures++
+			if b.failures >= 10 {
+				b.until = now.Add(5 * time.Minute)
+				b.failures = 0
+			}
+			h.authFail[ipKey] = b
+			h.authMu.Unlock()
 			httpx.WriteError(w, http.StatusUnauthorized, "ADMIN_UNAUTHORIZED", "Mã quản trị không hợp lệ")
 			return
 		}
+		h.authMu.Lock()
+		delete(h.authFail, ipKey)
+		h.authMu.Unlock()
 		next(w, r)
 	}
 }
@@ -303,8 +373,19 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, map[string]string{"status": "recorded"})
 }
 
+func parseDaysParam(raw string) int {
+	days, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || (days != 7 && days != 14 && days != 30) {
+		return 14
+	}
+	return days
+}
+
 func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
+	days := parseDaysParam(r.URL.Query().Get("days"))
 	stats := OverviewStats{
+		DailyActivity:    make([]DailyActivityPoint, 0),
+		NetworkBreakdown: make([]NetworkCount, 0),
 		VersionBreakdown: make([]VersionCount, 0),
 		DeviceBreakdown:  make([]DeviceCount, 0),
 		RecentInstalls:   make([]DeviceDetailItem, 0),
@@ -405,6 +486,56 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 				&item.Locale, &item.LaunchCount, &item.LastSeenAt,
 			) == nil {
 				stats.RecentInstalls = append(stats.RecentInstalls, item)
+			}
+		}
+	}
+
+	_ = h.db.QueryRow(r.Context(), `SELECT COUNT(*) FROM organizations`).Scan(&stats.TotalOrgs)
+	_ = h.db.QueryRow(r.Context(), `
+		SELECT COUNT(*), COUNT(*) FILTER (WHERE status = 'occupied') FROM rooms
+	`).Scan(&stats.TotalRooms, &stats.OccupiedRooms)
+	_ = h.db.QueryRow(r.Context(), `SELECT COUNT(*) FROM invoices`).Scan(&stats.TotalInvoices)
+
+	nRows, err := h.db.Query(r.Context(), `
+		SELECT CASE WHEN network_type = '' THEN 'unknown' ELSE network_type END, COUNT(*)
+		FROM app_installs
+		GROUP BY 1
+		ORDER BY COUNT(*) DESC
+	`)
+	if err == nil {
+		defer nRows.Close()
+		for nRows.Next() {
+			var nc NetworkCount
+			if nRows.Scan(&nc.NetworkType, &nc.Count) == nil {
+				stats.NetworkBreakdown = append(stats.NetworkBreakdown, nc)
+			}
+		}
+	}
+
+	daRows, err := h.db.Query(r.Context(), `
+		WITH series AS (
+			SELECT generate_series(
+				(CURRENT_DATE - ($1::int - 1) * INTERVAL '1 day')::date,
+				CURRENT_DATE,
+				INTERVAL '1 day'
+			)::date AS day
+		)
+		SELECT
+			to_char(s.day, 'MM/DD'),
+			COUNT(DISTINCT e.install_id),
+			COUNT(*) FILTER (WHERE e.event_type = 'app_open'),
+			COUNT(*) FILTER (WHERE e.event_type = 'download_apk')
+		FROM series s
+		LEFT JOIN app_events e ON (e.created_at AT TIME ZONE 'UTC')::date = s.day
+		GROUP BY s.day
+		ORDER BY s.day ASC
+	`, days)
+	if err == nil {
+		defer daRows.Close()
+		for daRows.Next() {
+			var pt DailyActivityPoint
+			if daRows.Scan(&pt.Date, &pt.ActiveDevices, &pt.AppOpens, &pt.APKDownloads) == nil {
+				stats.DailyActivity = append(stats.DailyActivity, pt)
 			}
 		}
 	}

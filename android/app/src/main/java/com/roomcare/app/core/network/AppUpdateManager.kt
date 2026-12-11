@@ -141,6 +141,28 @@ object AppUpdateManager {
         }
     }
 
+    suspend fun reportAnonymousError(
+        serverUrl: String,
+        installId: String,
+        source: String,
+        error: Throwable,
+        context: Context? = null
+    ) {
+        val codePart = if (error is ApiHttpException) {
+            "HTTP_${error.statusCode}_${error.errorCode.ifBlank { "ERR" }}"
+        } else {
+            error::class.java.simpleName.ifBlank { "Exception" }
+        }
+        val cleanSource = source.trim().take(48)
+        sendAnonymousTelemetry(
+            serverUrl = serverUrl,
+            installId = installId,
+            eventType = "error",
+            detail = "[$cleanSource] $codePart",
+            context = context
+        )
+    }
+
     suspend fun downloadApkAndVerify(
         context: Context,
         downloadUrl: String,

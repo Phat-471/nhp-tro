@@ -115,6 +115,13 @@ fun AppUpdateDialog(
                                 AppUpdateManager.launchUpdateAction(context, apkFile = file)
                             } catch (e: Exception) {
                                 errorMsg = toUserFriendlyError(e, "Không thể tải bản cập nhật. Vui lòng thử lại.")
+                                AppUpdateManager.reportAnonymousError(
+                                    serverUrl = serverUrl,
+                                    installId = installId,
+                                    source = "AppUpdateDialog",
+                                    error = e,
+                                    context = context
+                                )
                             } finally {
                                 isDownloading = false
                             }

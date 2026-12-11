@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NHP Trọ Admin — System Console</title>
+  <link rel="icon" type="image/png" href="/admin/logo.png" />
+  <style>
+    :root {
+      --sapphire: #06204D;
+      --sapphire-2: #08327A;
+      --cobalt: #0052CC;
+      --cobalt-hover: #0043A8;
+      --cyan: #00B4F0;
+      --cyan-soft: #E0F5FE;
+      --silver: #CBD5E1;
+      --border: #E2E8F0;
+      --bg: #F5F8FC;
+      --card: #FFFFFF;
+      --text: #0F172A;
+      --muted: #475569;
+      --ok: #047857;
+      --ok-bg: #D1FAE5;
+      --warn: #B45309;
+      --warn-bg: #FEF3C7;
+      --err: #B91C1C;
+      --err-bg: #FEE2E2;
+      --mono: "JetBrains Mono", "Fira Code", Consolas, ui-monospace, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+    .mono { font-family: var(--mono); }
+    .hidden { display: none !important; }
+
+    /* Auth Gate */
+    .auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: linear-gradient(155deg, #06204D 0%, #08327A 55%, #0052CC 100%); }
+    .auth-card { width: 100%; max-width: 420px; background: var(--card); border: 1px solid var(--silver); border-radius: 16px; padding: 28px; box-shadow: 0 20px 50px rgba(6,32,77,.28); }
+    .auth-card__brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .auth-card__logo { height: 42px; width: auto; }
+
+    /* Shell */
+    .admin-shell { display: flex; min-height: 100vh; }
+    .admin-shell__sidebar { width: 248px; background: linear-gradient(180deg, var(--sapphire) 0%, #041738 100%); color: #fff; display: flex; flex-direction: column; flex-shrink: 0; border-right: 1px solid rgba(255,255,255,.08); position: sticky; top: 0; height: 100vh; z-index: 30; transition: transform .2s ease; }
+    .admin-shell__brand { padding: 20px 18px 16px; display: flex; align-items: center; gap: 12px; border-bottom: 1px solid rgba(255,255,255,.1); }
+    .admin-shell__logo { height: 34px; width: auto; background: #fff; border-radius: 8px; padding: 3px 6px; }
+    .admin-shell__title { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+    .admin-shell__subtitle { font-size: 11px; color: #93C5FD; margin-top: 2px; }
+    .admin-shell__nav { padding: 14px 10px; flex: 1; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+    .nav-btn { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; color: #CBD5E1; border: none; border-radius: 10px; padding: 10px 12px; font-size: 13.5px; font-weight: 500; cursor: pointer; text-align: left; transition: background .15s, color .15s; }
+    .nav-btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+    .nav-btn--active { background: linear-gradient(90deg, var(--cobalt) 0%, #0A66E6 100%); color: #fff; font-weight: 600; box-shadow: 0 4px 12px rgba(0,82,204,.35); }
+    .nav-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+    .admin-shell__footer { padding: 14px 16px; border-top: 1px solid rgba(255,255,255,.1); font-size: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .status-pill { display: inline-flex; align-items: center; gap: 6px; color: #A7F3D0; font-weight: 500; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #10B981; box-shadow: 0 0 0 3px rgba(16,185,129,.22); }
+
+    .admin-shell__main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .topbar { background: var(--card); border-bottom: 1px solid var(--border); padding: 14px 22px; display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0; z-index: 20; }
+    .topbar__left { display: flex; align-items: center; gap: 12px; }
+    .topbar__title { margin: 0; font-size: 18px; font-weight: 700; color: var(--sapphire); }
+    .topbar__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .menu-toggle { display: none; background: var(--bg); border: 1px solid var(--border); color: var(--sapphire); padding: 7px 10px; border-radius: 8px; cursor: pointer; }
+    .content { padding: 20px 22px 48px; max-width: 1320px; width: 100%; margin: 0 auto; }
+
+    /* Controls */
+    .btn { font-size: 13px; font-weight: 600; border-radius: 8px; padding: 8px 14px; border: 1px solid transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: background .15s, border-color .15s; }
+    .btn--primary { background: var(--cobalt); color: #fff; }
+    .btn--primary:hover { background: var(--cobalt-hover); }
+    .btn--sec { background: #fff; color: var(--text); border-color: var(--silver); }
+    .btn--sec:hover { background: #F8FAFC; border-color: #94A3B8; }
+    .btn--danger { background: var(--err-bg); color: var(--err); border-color: #FECACA; }
+    .btn--sm { padding: 5px 10px; font-size: 12px; }
+    .pill-group { display: inline-flex; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 2px; }
+    .pill-btn { border: none; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 600; padding: 6px 11px; border-radius: 7px; cursor: pointer; }
+    .pill-btn--active { background: var(--cobalt); color: #fff; }
+    .input, .select, .textarea { width: 100%; font-family: var(--sans); font-size: 13.5px; padding: 9px 11px; border: 1px solid var(--silver); border-radius: 8px; background: #fff; color: var(--text); outline: none; }
+    .input:focus, .select:focus, .textarea:focus { border-color: var(--cobalt); box-shadow: 0 0 0 3px rgba(0,82,204,.12); }
+    .field-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px; }
+    .field-group { margin-bottom: 12px; }
+
+    /* Cards & Grids */
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.03); }
+    .card__head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+    .card__title { margin: 0; font-size: 15px; font-weight: 700; color: var(--sapphire); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; border-top: 3px solid var(--cobalt); }
+    .kpi-card--cyan { border-top-color: var(--cyan); }
+    .kpi-card--ok { border-top-color: #059669; }
+    .kpi-card--warn { border-top-color: #D97706; }
+    .kpi-card--err { border-top-color: #DC2626; }
+    .kpi-card__label { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .kpi-card__value { font-family: var(--mono); font-size: 24px; font-weight: 700; color: var(--sapphire); margin-top: 6px; }
+    .kpi-card__sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+    .kpi-card__icon { width: 36px; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: #EFF6FF; color: var(--cobalt); flex-shrink: 0; }
+
+    .grid-2 { display: grid; grid-template-columns: 1.65fr 1fr; gap: 16px; margin-bottom: 16px; }
+    .grid-even { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: left; padding: 9px 10px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); border-bottom: 1px solid var(--border); background: #F8FAFC; white-space: nowrap; }
+    td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr.clickable:hover { background: #F0F7FF; cursor: pointer; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+    .badge--blue { background: #DBEAFE; color: #1E40AF; }
+    .badge--cyan { background: var(--cyan-soft); color: #0369A1; }
+    .badge--ok { background: var(--ok-bg); color: var(--ok); }
+    .badge--warn { background: var(--warn-bg); color: var(--warn); }
+    .badge--err { background: var(--err-bg); color: var(--err); }
+    .badge--slate { background: #E2E8F0; color: #334155; }
+
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    .toolbar .input { max-width: 280px; }
+    .toolbar .select { max-width: 170px; }
+    .pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+
+    /* Bars */
+    .bar-row { margin-bottom: 10px; }
+    .bar-row__meta { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; font-weight: 500; }
+    .bar-track { width: 100%; height: 8px; background: #E2E8F0; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--cobalt), var(--cyan)); }
+
+    /* Progress bar for APK upload */
+    .upload-progress { width: 100%; height: 8px; background: #E2E8F0; border-radius: 999px; overflow: hidden; margin-top: 8px; }
+    .upload-progress__bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cobalt), var(--cyan)); transition: width .15s; }
+
+    /* Drawer */
+    .drawer-backdrop { position: fixed; inset: 0; background: rgba(6,32,77,.42); z-index: 50; display: flex; justify-content: flex-end; }
+    .drawer { width: 100%; max-width: 480px; background: #fff; height: 100%; overflow-y: auto; padding: 20px; box-shadow: -8px 0 30px rgba(0,0,0,.18); }
+    .drawer__head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 14px; }
+    .kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; background: #F8FAFC; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 16px; font-size: 12.5px; }
+
+    @media (max-width: 960px) {
+      .grid-2, .grid-even { grid-template-columns: 1fr; }
+      .admin-shell__sidebar { position: fixed; left: 0; transform: translateX(-100%); }
+      .admin-shell__sidebar--open { transform: translateX(0); }
+      .menu-toggle { display: inline-flex; align-items: center; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Login Gate -->
+  <div id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-card__brand">
+        <img src="/admin/logo.png" alt="NHP Logo" class="auth-card__logo" />
+        <div>
+          <div style="font-weight:700;font-size:17px;color:var(--sapphire);">NHP Trọ Admin Console</div>
+          <div style="font-size:12px;color:var(--muted);">Quản trị hệ thống, Telemetry &amp; OTA APK</div>
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="tokenInput">Mã quản trị (ADMIN_TOKEN)</label>
+        <input id="tokenInput" class="input mono" type="password" placeholder="Nhập ADMIN_TOKEN..." onkeydown="if(event.key==='Enter')login()" />
+      </div>
+      <button class="btn btn--primary" style="width:100%;justify-content:center;padding:11px;" onclick="login()">Đăng nhập Console</button>
+      <p id="authErr" style="color:var(--err);font-size:12.5px;margin:10px 0 0;"></p>
+    </div>
+  </div>
+
+  <!-- Admin Shell -->
+  <div id="appView" class="admin-shell hidden">
+    <aside id="sidebar" class="admin-shell__sidebar">
+      <div class="admin-shell__brand">
+        <img src="/admin/logo.png" alt="NHP" class="admin-shell__logo" />
+        <div>
+          <div class="admin-shell__title">NHP Trọ Admin</div>
+          <div class="admin-shell__subtitle">System Console</div>
+        </div>
+      </div>
+
+      <nav class="admin-shell__nav">
+        <button class="nav-btn nav-btn--active" data-tab="overview" onclick="switchTab('overview')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          Tổng quan
+        </button>
+        <button class="nav-btn" data-tab="orgs" onclick="switchTab('orgs')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/></svg>
+          Tổ chức &amp; Nhà trọ
+        </button>
+        <button class="nav-btn" data-tab="devices" onclick="switchTab('devices')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          Thiết bị &amp; Telemetry
+        </button>
+        <button class="nav-btn" data-tab="errors" onclick="switchTab('errors')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          Nhật ký sự cố
+        </button>
+        <button class="nav-btn" data-tab="releases" onclick="switchTab('releases')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          Phát hành APK &amp; OTA
+        </button>
+      </nav>
+
+      <div class="admin-shell__footer">
+        <div class="status-pill"><span class="status-dot"></span><span id="apiStatus">API Online</span></div>
+        <div style="font-size:11px;color:#94A3B8;" id="idleNotice">Tự khóa sau 30 phút rảnh</div>
+        <button class="btn btn--sec btn--sm" style="width:100%;justify-content:center;" onclick="logout('Đã đăng xuất.')">Đăng xuất</button>
+      </div>
+    </aside>
+
+    <div class="admin-shell__main">
+      <header class="topbar">
+        <div class="topbar__left">
+          <button class="menu-toggle" onclick="toggleSidebar()">☰</button>
+          <h1 id="pageTitle" class="topbar__title">Tổng quan hệ thống</h1>
+        </div>
+        <div class="topbar__actions">
+          <div id="daysFilter" class="pill-group">
+            <button class="pill-btn" data-days="7" onclick="setDays(7)">7 ngày</button>
+            <button class="pill-btn pill-btn--active" data-days="14" onclick="setDays(14)">14 ngày</button>
+            <button class="pill-btn" data-days="30" onclick="setDays(30)">30 ngày</button>
+          </div>
+          <button class="btn btn--primary" onclick="refreshCurrentTab()">Làm mới</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB: OVERVIEW -->
+        <section id="tab-overview">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div><div class="kpi-card__label">Tổng thiết bị cài</div><div id="kTotal" class="kpi-card__value">0</div><div class="kpi-card__sub">MAU 30d: <span id="kMau" class="mono">0</span></div></div>
+              <div class="kpi-card__icon">📱</div>
+            </div>
+            <div class="kpi-card kpi-card--cyan">
+              <div><div class="kpi-card__label">Hoạt động 24h (DAU)</div><div id="kDau" class="kpi-card__value">0</div><div class="kpi-card__sub">Tải APK: <span id="kDl" class="mono">0</span></div></div>
+              <div class="kpi-card__icon" style="background:var(--cyan-soft);color:#0369A1;">⚡</div>
+            </div>
+            <div class="kpi-card kpi-card--ok">
+              <div><div class="kpi-card__label">Khu trọ / Tổ chức</div><div id="kOrgs" class="kpi-card__value">0</div><div class="kpi-card__sub">Hóa đơn: <span id="kInv" class="mono">0</span></div></div>
+              <div class="kpi-card__icon" style="background:var(--ok-bg);color:var(--ok);">🏢</div>
+            </div>
+            <div class="kpi-card kpi-card--ok">
+              <div><div class="kpi-card__label">Tổng số phòng</div><div id="kRooms" class="kpi-card__value">0</div><div id="kOccSub" class="kpi-card__sub">Lấp đầy 0%</div></div>
+              <div class="kpi-card__icon" style="background:var(--ok-bg);color:var(--ok);">🚪</div>
+            </div>
+            <div class="kpi-card kpi-card--err">
+              <div><div class="kpi-card__label">Sự cố 7 ngày</div><div id="kErr" class="kpi-card__value">0</div><div class="kpi-card__sub">Theo dõi tự động</div></div>
+              <div class="kpi-card__icon" style="background:var(--err-bg);color:var(--err);">⚠</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card__head">
+                <h3 class="card__title">Lượt mở app &amp; Thiết bị hoạt động theo ngày</h3>
+                <div style="font-size:12px;color:var(--muted);display:flex;gap:12px;">
+                  <span><strong style="color:var(--cobalt);">■</strong> Lượt mở app</span>
+                  <span><strong style="color:var(--cyan);">●</strong> Thiết bị active</span>
+                </div>
+              </div>
+              <div id="activityChart" style="width:100%;overflow-x:auto;"></div>
+            </div>
+            <div class="card">
+              <div class="card__head"><h3 class="card__title">Phiên bản &amp; Kết nối mạng</h3></div>
+              <div id="verBars"></div>
+              <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+              <div id="netBars"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h3 class="card__title">Thiết bị hoạt động gần đây</h3>
+              <button class="btn btn--sec btn--sm" onclick="switchTab('devices')">Xem tất cả &amp; Lọc</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Mạng</th><th>Màn hình</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối</th></tr></thead>
+                <tbody id="ovDevBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: ORGS -->
+        <section id="tab-orgs" class="hidden">
+          <div class="card">
+            <div class="toolbar">
+              <input id="orgSearch" class="input" placeholder="Tìm theo tên tổ chức / khu trọ..." onkeydown="if(event.key==='Enter'){orgPage=1;loadOrgs()}" />
+              <button class="btn btn--primary" onclick="orgPage=1;loadOrgs()">Tìm kiếm</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Tên tổ chức / Khu trọ</th><th>Phòng (Đang thuê)</th><th>Tỷ lệ lấp đầy</th><th>Nhân viên</th><th>Hóa đơn</th><th>Hoạt động cuối (UTC)</th><th>Ngày tạo (UTC)</th></tr></thead>
+                <tbody id="orgBody"></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <span id="orgPagerInfo"></span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn--sec btn--sm" onclick="if(orgPage>1){orgPage--;loadOrgs()}">Trước</button>
+                <button class="btn btn--sec btn--sm" onclick="if(orgPage*20<orgTotal){orgPage++;loadOrgs()}">Sau</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: DEVICES -->
+        <section id="tab-devices" class="hidden">
+          <div class="card">
+            <div class="toolbar">
+              <input id="devSearch" class="input" placeholder="Tìm Model, Android OS, Múi giờ..." onkeydown="if(event.key==='Enter'){devPage=1;loadDevices()}" />
+              <select id="devNet" class="select" onchange="devPage=1;loadDevices()">
+                <option value="">Tất cả mạng</option>
+                <option value="wifi">Wi-Fi</option>
+                <option value="cellular">4G / Cellular</option>
+                <option value="ethernet">Ethernet</option>
+                <option value="offline">Offline</option>
+              </select>
+              <input id="devVer" class="input mono" style="max-width:130px;" type="number" placeholder="VersionCode" />
+              <button class="btn btn--primary" onclick="devPage=1;loadDevices()">Lọc</button>
+              <button class="btn btn--sec" onclick="exportDevicesCsv()">Xuất CSV</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Mạng</th><th>Màn hình</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối (UTC)</th></tr></thead>
+                <tbody id="devListBody"></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <span id="devPagerInfo"></span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn--sec btn--sm" onclick="if(devPage>1){devPage--;loadDevices()}">Trước</button>
+                <button class="btn btn--sec btn--sm" onclick="if(devPage*20<devTotal){devPage++;loadDevices()}">Sau</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: ERRORS -->
+        <section id="tab-errors" class="hidden">
+          <div class="card">
+            <div class="toolbar">
+              <input id="errSearch" class="input" placeholder="Tìm nội dung lỗi..." onkeydown="if(event.key==='Enter'){errPage=1;loadErrors()}" />
+              <input id="errVer" class="input mono" style="max-width:130px;" type="number" placeholder="VersionCode" />
+              <button class="btn btn--primary" onclick="errPage=1;loadErrors()">Lọc sự cố</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Version Code</th><th>Chi tiết lỗi (đã ẩn danh)</th><th>Số lần lặp</th><th>Lần cuối (UTC)</th></tr></thead>
+                <tbody id="errListBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: RELEASES & APK -->
+        <section id="tab-releases" class="hidden">
+          <div class="grid-even">
+            <div class="card">
+              <div class="card__head"><h3 class="card__title">Phát hành bản cập nhật mới (OTA)</h3></div>
+              <div class="field-group">
+                <label class="field-label">Upload file APK lên VPS (tự tạo link tải &amp; SHA-256)</label>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <input id="apkFile" class="input" type="file" accept=".apk" style="flex:1;" />
+                  <button type="button" class="btn btn--sec" onclick="uploadApk()">Upload APK</button>
+                </div>
+                <div id="upProgWrap" class="upload-progress hidden"><div id="upProgBar" class="upload-progress__bar"></div></div>
+              </div>
+              <div class="grid-even" style="margin-bottom:0;">
+                <div class="field-group">
+                  <label class="field-label">Version Code *</label>
+                  <input id="vCode" class="input mono" type="number" placeholder="8" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label">Version Name *</label>
+                  <input id="vName" class="input mono" placeholder="1.0.8" />
+                </div>
+              </div>
+              <div class="field-group">
+                <label class="field-label">Link tải APK / Google Play *</label>
+                <input id="vUrl" class="input mono" placeholder="http://180.93.36.222:18080/downloads/..." />
+              </div>
+              <div class="field-group">
+                <label class="field-label">SHA-256 (64 ký tự hex)</label>
+                <input id="vSha" class="input mono" placeholder="Tự động điền khi Upload APK" />
+              </div>
+              <div class="field-group">
+                <label class="field-label">Ghi chú thay đổi</label>
+                <textarea id="vNotes" class="textarea" rows="2" placeholder="Tối ưu hiệu năng và sửa lỗi..."></textarea>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:12px;">
+                <input id="vMand" type="checkbox" /> Bắt buộc cập nhật
+              </label>
+              <button class="btn btn--primary" onclick="publishRelease()">Lưu bản phát hành</button>
+              <p id="pubMsg" style="font-size:12.5px;color:var(--cobalt);margin:10px 0 0;"></p>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><h3 class="card__title">Danh sách bản phát hành</h3></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Code</th><th>Tên</th><th>Bắt buộc</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                  <tbody id="relBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head">
+              <h3 class="card__title">Quản lý tệp APK đang lưu trên ổ đĩa VPS</h3>
+              <button class="btn btn--sec btn--sm" onclick="loadApkFiles()">Làm mới danh sách</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Tên tệp APK</th><th>Dung lượng</th><th>Cập nhật lúc (UTC)</th><th></th></tr></thead>
+                <tbody id="apkFileBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Device Events Drawer -->
+  <div id="deviceDrawer" class="drawer-backdrop hidden" onclick="if(event.target===this)closeDrawer()">
+    <div class="drawer">
+      <div class="drawer__head">
+        <h3 id="drawerTitle" style="margin:0;color:var(--sapphire);font-size:16px;">Chi tiết thiết bị</h3>
+        <button class="btn btn--sec btn--sm" onclick="closeDrawer()">Đóng</button>
+      </div>
+      <div id="drawerSpecs" class="kv-grid"></div>
+      <h4 style="margin:0 0 10px;font-size:13.5px;color:var(--sapphire);">30 sự kiện gần nhất</h4>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Sự kiện</th><th>Ver</th><th>Chi tiết</th><th>Thời gian (UTC)</th></tr></thead>
+          <tbody id="drawerEvents"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SKEY = "nhp_admin_tok";
+    const IDLE_MS = 30 * 60 * 1000;
+    let currentTab = "overview";
+    let currentDays = 14;
+    let orgPage = 1, orgTotal = 0;
+    let devPage = 1, devTotal = 0, lastDevices = [];
+    let errPage = 1;
+    let idleTimer = null;
+
+    function tok() { return sessionStorage.getItem(SKEY) || ""; }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;", "'":"&#39;" }[c]));
+    }
+    function resetIdleTimer() {
+      if (!tok()) return;
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => logout("Phiên tự động đăng xuất sau 30 phút không thao tác."), IDLE_MS);
+    }
+    ["mousemove", "keydown", "click", "scroll", "touchstart"].forEach(ev => {
+      window.addEventListener(ev, resetIdleTimer, { passive: true });
+    });
+
+    async function api(path, opt = {}) {
+      const res = await fetch(path, {
+        ...opt,
+        headers: { "Content-Type": "application/json", "X-Admin-Token": tok(), ...(opt.headers || {}) }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 401) logout("Phiên quản trị không hợp lệ hoặc đã hết hạn.");
+        throw new Error(data?.error?.message || ("HTTP " + res.status));
+      }
+      resetIdleTimer();
+      return data;
+    }
+
+    async function login() {
+      const t = document.getElementById("tokenInput").value.trim();
+      if (!t) return;
+      sessionStorage.setItem(SKEY, t);
+      document.getElementById("authErr").textContent = "";
+      try {
+        await loadOverview();
+        document.getElementById("authView").classList.add("hidden");
+        document.getElementById("appView").classList.remove("hidden");
+        resetIdleTimer();
+      } catch (e) {
+        sessionStorage.removeItem(SKEY);
+        document.getElementById("authErr").textContent = e.message;
+      }
+    }
+
+    function logout(msg) {
+      clearTimeout(idleTimer);
+      sessionStorage.removeItem(SKEY);
+      document.getElementById("appView").classList.add("hidden");
+      document.getElementById("authView").classList.remove("hidden");
+      document.getElementById("tokenInput").value = "";
+      document.getElementById("authErr").textContent = msg || "";
+    }
+
+    function toggleSidebar() {
+      document.getElementById("sidebar").classList.toggle("admin-shell__sidebar--open");
+    }
+
+    const TAB_TITLES = {
+      overview: "Tổng quan hệ thống",
+      orgs: "Tổ chức & Nhà trọ",
+      devices: "Thiết bị & Telemetry",
+      errors: "Nhật ký sự cố",
+      releases: "Phát hành APK & OTA"
+    };
+
+    function switchTab(tab) {
+      currentTab = tab;
+      document.getElementById("pageTitle").textContent = TAB_TITLES[tab] || "Admin";
+      document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("nav-btn--active", b.dataset.tab === tab));
+      ["overview", "orgs", "devices", "errors", "releases"].forEach(id => {
+        document.getElementById("tab-" + id).classList.toggle("hidden", id !== tab);
+      });
+      document.getElementById("daysFilter").classList.toggle("hidden", tab !== "overview");
+      document.getElementById("sidebar").classList.remove("admin-shell__sidebar--open");
+      refreshCurrentTab();
+    }
+
+    function setDays(d) {
+      currentDays = d;
+      document.querySelectorAll(".pill-btn").forEach(b => b.classList.toggle("pill-btn--active", Number(b.dataset.days) === d));
+      loadOverview();
+    }
+
+    function refreshCurrentTab() {
+      if (currentTab === "overview") return loadOverview();
+      if (currentTab === "orgs") return loadOrgs();
+      if (currentTab === "devices") return loadDevices();
+      if (currentTab === "errors") return loadErrors();
+      if (currentTab === "releases") return Promise.all([loadReleases(), loadApkFiles()]);
+    }
+
+    async function loadOverview() {
+      const ov = await api("/api/v1/admin/overview?days=" + currentDays);
+      document.getElementById("kTotal").textContent = ov.total_installs || 0;
+      document.getElementById("kDau").textContent = ov.dau_24h || 0;
+      document.getElementById("kMau").textContent = ov.mau_30d || 0;
+      document.getElementById("kDl").textContent = ov.apk_downloads || 0;
+      document.getElementById("kOrgs").textContent = ov.total_orgs || 0;
+      document.getElementById("kInv").textContent = ov.total_invoices || 0;
+      document.getElementById("kRooms").textContent = ov.total_rooms || 0;
+      const occPct = ov.total_rooms > 0 ? Math.round((ov.occupied_rooms * 100) / ov.total_rooms) : 0;
+      document.getElementById("kOccSub").textContent = "Đang thuê " + (ov.occupied_rooms || 0) + " (" + occPct + "%)";
+      document.getElementById("kErr").textContent = ov.errors_7d || 0;
+
+      renderActivityChart(ov.daily_activity || []);
+      renderBars("verBars", "Phân bố phiên bản", (ov.version_breakdown || []).map(v => ({ label: v.version_name + " (" + v.version_code + ")", count: v.count })), ov.total_installs);
+      renderBars("netBars", "Loại kết nối mạng", (ov.network_breakdown || []).map(n => ({ label: n.network_type || "unknown", count: n.count })), ov.total_installs);
+
+      document.getElementById("ovDevBody").innerHTML = (ov.recent_installs || []).slice(0, 8).map(renderDeviceRowReadonly).join("") || "<tr><td colspan='8' style='color:var(--muted)'>Chưa có dữ liệu thiết bị</td></tr>";
+    }
+
+    function renderActivityChart(series) {
+      const el = document.getElementById("activityChart");
+      if (!series.length) { el.innerHTML = "<div style='color:var(--muted);font-size:13px;'>Chưa có dữ liệu chuỗi ngày</div>"; return; }
+      const w = 680, h = 210, padL = 32, padB = 26, padT = 16, padR = 12;
+      const maxVal = Math.max(4, ...series.map(p => Math.max(p.app_opens, p.active_devices)));
+      const plotW = w - padL - padR, plotH = h - padT - padB;
+      const step = plotW / series.length;
+      const barW = Math.max(10, Math.min(26, step * 0.56));
+      let bars = "", labels = "", pts = "";
+      series.forEach((p, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const bh = (p.app_opens / maxVal) * plotH;
+        const bx = cx - barW / 2;
+        const by = padT + plotH - bh;
+        bars += `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="#0052CC" opacity="0.88"><title>${esc(p.date)}: ${p.app_opens} mở app</title></rect>`;
+        const py = padT + plotH - ((p.active_devices / maxVal) * plotH);
+        pts += `${cx.toFixed(1)},${py.toFixed(1)} `;
+        if (series.length <= 14 || idx % 2 === 0) {
+          labels += `<text x="${cx.toFixed(1)}" y="${h - 6}" text-anchor="middle" font-size="10" fill="#64748B">${esc(p.date)}</text>`;
+        }
+      });
+      const circles = series.map((p, idx) => {
+        const cx = padL + idx * step + step / 2;
+        const py = padT + plotH - ((p.active_devices / maxVal) * plotH);
+        return `<circle cx="${cx.toFixed(1)}" cy="${py.toFixed(1)}" r="3.5" fill="#00B4F0" stroke="#fff" stroke-width="1.5"><title>${esc(p.date)}: ${p.active_devices} thiết bị</title></circle>`;
+      }).join("");
+      el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%;min-width:460px;height:210px;display:block;">
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#E2E8F0"/>
+        <text x="${padL - 6}" y="${padT + 8}" text-anchor="end" font-size="10" fill="#64748B">${maxVal}</text>
+        <text x="${padL - 6}" y="${padT + plotH}" text-anchor="end" font-size="10" fill="#64748B">0</text>
+        ${bars}
+        <polyline fill="none" stroke="#00B4F0" stroke-width="2.2" points="${pts.trim()}" />
+        ${circles}
+        ${labels}
+      </svg>`;
+    }
+
+    function renderBars(targetId, heading, rows, total) {
+      const denom = Math.max(1, total || rows.reduce((s, r) => s + r.count, 0));
+      const html = `<div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:8px;text-transform:uppercase;">${esc(heading)}</div>` +
+        (rows.map(r => {
+          const pct = Math.round((r.count * 100) / denom);
+          return `<div class="bar-row"><div class="bar-row__meta"><span>${esc(r.label)}</span><span class="mono">${r.count} (${pct}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></div>`;
+        }).join("") || "<div style='color:var(--muted);font-size:12.5px;'>Chưa có dữ liệu</div>");
+      document.getElementById(targetId).innerHTML = html;
+    }
+
+    function netBadge(net) {
+      const v = (net || "-").toLowerCase();
+      if (v === "wifi") return `<span class="badge badge--ok">wifi</span>`;
+      if (v === "cellular") return `<span class="badge badge--cyan">4G/cell</span>`;
+      if (v === "offline") return `<span class="badge badge--warn">offline</span>`;
+      return `<span class="badge badge--slate">${esc(v)}</span>`;
+    }
+
+    function renderDeviceRowReadonly(i) {
+      const ram = i.total_ram_mb > 0 ? (i.total_ram_mb / 1024).toFixed(1) + "GB" : "-";
+      const freeGb = i.free_storage_mb > 0 ? (i.free_storage_mb / 1024).toFixed(1) + "GB" : "-";
+      return `<tr><td><strong>${esc(i.device_model || "-")}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(i.os_version)}</div></td><td class="mono">${esc(i.app_version_name)}</td><td>${netBadge(i.network_type)}</td><td class="mono">${esc(i.screen_resolution || "-")}</td><td class="mono">${ram} / ${freeGb}</td><td><span class="mono">${esc(i.cpu_abi || "-")}</span><div style="font-size:11.5px;color:var(--muted)">${esc(i.timezone || i.locale)}</div></td><td class="mono">${i.launch_count}</td><td class="mono" style="font-size:12px;">${esc(i.last_seen_at)}</td></tr>`;
+    }
+
+    async function loadOrgs() {
+      const q = encodeURIComponent(document.getElementById("orgSearch").value.trim());
+      const res = await api(`/api/v1/admin/organizations?q=${q}&page=${orgPage}&limit=20`);
+      orgTotal = res.total || 0;
+      document.getElementById("orgBody").innerHTML = (res.items || []).map(o => {
+        const pct = o.room_count > 0 ? Math.round((o.occupied_count * 100) / o.room_count) : 0;
+        return `<tr><td><strong>${esc(o.name)}</strong></td><td class="mono">${o.room_count} (${o.occupied_count} thuê)</td><td><span class="badge ${pct >= 70 ? "badge--ok" : "badge--blue"} mono">${pct}%</span></td><td class="mono">${o.staff_count}</td><td class="mono">${o.invoice_count}</td><td class="mono" style="font-size:12px;">${esc(o.last_active_at)}</td><td class="mono" style="font-size:12px;">${esc(o.created_at)}</td></tr>`;
+      }).join("") || "<tr><td colspan='7' style='color:var(--muted)'>Không có tổ chức nào</td></tr>";
+      document.getElementById("orgPagerInfo").textContent = `Trang ${orgPage} · Tổng ${orgTotal} tổ chức`;
+    }
+
+    async function loadDevices() {
+      const q = encodeURIComponent(document.getElementById("devSearch").value.trim());
+      const net = encodeURIComponent(document.getElementById("devNet").value);
+      const ver = encodeURIComponent(document.getElementById("devVer").value.trim());
+      const res = await api(`/api/v1/admin/devices?q=${q}&network_type=${net}&version_code=${ver}&page=${devPage}&limit=20`);
+      devTotal = res.total || 0;
+      lastDevices = res.items || [];
+      document.getElementById("devListBody").innerHTML = lastDevices.map((d, idx) => {
+        const ram = d.total_ram_mb > 0 ? (d.total_ram_mb / 1024).toFixed(1) + "GB" : "-";
+        const freeGb = d.free_storage_mb > 0 ? (d.free_storage_mb / 1024).toFixed(1) + "GB" : "-";
+        return `<tr class="clickable" onclick="openDeviceDrawer(${idx})"><td><strong>${esc(d.device_model || "-")}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(d.os_version)}</div></td><td class="mono">${esc(d.app_version_name)} (${d.app_version_code})</td><td>${netBadge(d.network_type)}</td><td class="mono">${esc(d.screen_resolution || "-")}</td><td class="mono">${ram} / ${freeGb}</td><td><span class="mono">${esc(d.cpu_abi || "-")}</span><div style="font-size:11.5px;color:var(--muted)">${esc(d.timezone || d.locale)}</div></td><td class="mono">${d.launch_count}</td><td class="mono" style="font-size:12px;">${esc(d.last_seen_at)}</td></tr>`;
+      }).join("") || "<tr><td colspan='8' style='color:var(--muted)'>Không có thiết bị phù hợp</td></tr>";
+      document.getElementById("devPagerInfo").textContent = `Trang ${devPage} · Tổng ${devTotal} thiết bị (bấm vào dòng để xem timeline)`;
+    }
+
+    function exportDevicesCsv() {
+      if (!lastDevices.length) return;
+      const cols = ["install_id","device_model","os_version","app_version_code","app_version_name","network_type","screen_resolution","total_ram_mb","free_storage_mb","cpu_abi","timezone","launch_count","last_seen_at"];
+      const lines = [cols.join(",")].concat(lastDevices.map(d => cols.map(c => `"${String(d[c] ?? "").replace(/"/g, "\"\"")}"`).join(",")));
+      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "nhptro_devices.csv";
+      a.click();
+    }
+
+    async function openDeviceDrawer(idx) {
+      const d = lastDevices[idx];
+      if (!d) return;
+      document.getElementById("drawerTitle").textContent = (d.device_model || "Thiết bị") + " · " + d.os_version;
+      document.getElementById("drawerSpecs").innerHTML = `
+        <div><span style="color:var(--muted)">Install ID:</span><div class="mono">${esc(d.install_id)}</div></div>
+        <div><span style="color:var(--muted)">Phiên bản App:</span><div class="mono">${esc(d.app_version_name)} (${d.app_version_code})</div></div>
+        <div><span style="color:var(--muted)">Màn hình / CPU:</span><div class="mono">${esc(d.screen_resolution || "-")} · ${esc(d.cpu_abi || "-")}</div></div>
+        <div><span style="color:var(--muted)">RAM / Trống:</span><div class="mono">${d.total_ram_mb}MB / ${d.free_storage_mb}MB</div></div>
+        <div><span style="color:var(--muted)">Mạng / Ngôn ngữ:</span><div>${esc(d.network_type || "-")} · ${esc(d.locale)}</div></div>
+        <div><span style="color:var(--muted)">Múi giờ / Mở app:</span><div class="mono">${esc(d.timezone || "-")} · ${d.launch_count} lần</div></div>`;
+      document.getElementById("drawerEvents").innerHTML = "<tr><td colspan='4' style='color:var(--muted)'>Đang tải...</td></tr>";
+      document.getElementById("deviceDrawer").classList.remove("hidden");
+      const evs = await api("/api/v1/admin/devices/" + encodeURIComponent(d.install_id) + "/events");
+      document.getElementById("drawerEvents").innerHTML = (evs.items || []).map(e =>
+        `<tr><td><span class="badge ${e.event_type === "error" ? "badge--err" : "badge--blue"}">${esc(e.event_type)}</span></td><td class="mono">${e.app_version_code}</td><td>${esc(e.detail || "-")}</td><td class="mono" style="font-size:11.5px;">${esc(e.created_at)}</td></tr>`
+      ).join("") || "<tr><td colspan='4' style='color:var(--muted)'>Chưa có sự kiện</td></tr>";
+    }
+    function closeDrawer() { document.getElementById("deviceDrawer").classList.add("hidden"); }
+
+    async function loadErrors() {
+      const q = encodeURIComponent(document.getElementById("errSearch").value.trim());
+      const ver = encodeURIComponent(document.getElementById("errVer").value.trim());
+      const res = await api(`/api/v1/admin/errors?q=${q}&version_code=${ver}&page=${errPage}&limit=30`);
+      document.getElementById("errListBody").innerHTML = (res.items || []).map(e =>
+        `<tr><td class="mono">${e.app_version_code}</td><td>${esc(e.detail)}</td><td><span class="badge badge--err mono">${e.occurrences}</span></td><td class="mono" style="font-size:12px;">${esc(e.latest_at)}</td></tr>`
+      ).join("") || "<tr><td colspan='4' style='color:var(--muted)'>Không có sự cố nào được ghi nhận</td></tr>";
+    }
+
+    async function loadReleases() {
+      const rels = await api("/api/v1/admin/releases");
+      document.getElementById("relBody").innerHTML = (rels.items || []).map(r =>
+        `<tr><td class="mono">${r.version_code}</td><td class="mono">${esc(r.version_name)}</td><td>${r.is_mandatory ? "<span class='badge badge--warn'>Bắt buộc</span>" : "Tùy chọn"}</td><td><span class="badge ${r.is_active ? "badge--ok" : "badge--slate"}">${r.is_active ? "Đang bật" : "Đã tắt"}</span></td><td><button class="btn btn--sec btn--sm" onclick="toggleRel(${r.version_code},${!r.is_active},${r.is_mandatory})">${r.is_active ? "Tắt" : "Bật"}</button></td></tr>`
+      ).join("") || "<tr><td colspan='5' style='color:var(--muted)'>Chưa phát hành bản nào</td></tr>";
+    }
+
+    function uploadApk() {
+      const msg = document.getElementById("pubMsg");
+      const fileInput = document.getElementById("apkFile");
+      if (!fileInput.files || !fileInput.files[0]) { msg.textContent = "Vui lòng chọn file .apk trước"; return; }
+      const wrap = document.getElementById("upProgWrap");
+      const bar = document.getElementById("upProgBar");
+      wrap.classList.remove("hidden");
+      bar.style.width = "0%";
+      msg.textContent = "Đang tải APK lên VPS...";
+
+      const fd = new FormData();
+      fd.append("apk", fileInput.files[0]);
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/v1/admin/upload-apk");
+      xhr.setRequestHeader("X-Admin-Token", tok());
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) bar.style.width = Math.round((e.loaded * 100) / e.total) + "%";
+      };
+      xhr.onload = () => {
+        const data = JSON.parse(xhr.responseText || "{}");
+        if (xhr.status >= 200 && xhr.status < 300) {
+          document.getElementById("vUrl").value = data.download_url;
+          document.getElementById("vSha").value = data.sha256;
+          msg.textContent = "Đã upload " + data.filename + " (" + (data.size_bytes / 1048576).toFixed(1) + " MB). Nhập Version Code & Name rồi Lưu.";
+          loadApkFiles();
+        } else {
+          msg.textContent = data?.error?.message || ("Lỗi upload HTTP " + xhr.status);
+        }
+      };
+      xhr.onerror = () => { msg.textContent = "Lỗi kết nối khi upload APK."; };
+      xhr.send(fd);
+    }
+
+    async function publishRelease() {
+      const msg = document.getElementById("pubMsg");
+      try {
+        await api("/api/v1/admin/releases", {
+          method: "POST",
+          body: JSON.stringify({
+            version_code: parseInt(document.getElementById("vCode").value || "0", 10),
+            version_name: document.getElementById("vName").value,
+            download_url: document.getElementById("vUrl").value,
+            sha256: document.getElementById("vSha").value,
+            release_notes: document.getElementById("vNotes").value,
+            is_mandatory: document.getElementById("vMand").checked,
+            is_active: true
+          })
+        });
+        msg.textContent = "Đã lưu bản phát hành!";
+        await loadReleases();
+      } catch (e) { msg.textContent = e.message; }
+    }
+
+    async function toggleRel(code, active, mandatory) {
+      await api("/api/v1/admin/releases/" + code, { method: "PATCH", body: JSON.stringify({ is_active: active, is_mandatory: mandatory }) });
+      await loadReleases();
+    }
+
+    async function loadApkFiles() {
+      const res = await api("/api/v1/admin/apk-files");
+      document.getElementById("apkFileBody").innerHTML = (res.items || []).map(f =>
+        `<tr><td class="mono">${esc(f.filename)}</td><td class="mono">${(f.size_bytes / 1048576).toFixed(2)} MB</td><td class="mono" style="font-size:12px;">${esc(f.modified_at)}</td><td><button class="btn btn--danger btn--sm" onclick="deleteApkFile('${esc(f.filename)}')">Xóa</button></td></tr>`
+      ).join("") || "<tr><td colspan='4' style='color:var(--muted)'>Chưa có file APK nào trên VPS</td></tr>";
+    }
+
+    async function deleteApkFile(name) {
+      if (!confirm("Xóa tệp APK " + name + " khỏi ổ đĩa VPS?")) return;
+      await api("/api/v1/admin/apk-files/" + encodeURIComponent(name), { method: "DELETE" });
+      await loadApkFiles();
+    }
+
+    if (tok()) {
+      loadOverview().then(() => {
+        document.getElementById("authView").classList.add("hidden");
+        document.getElementById("appView").classList.remove("hidden");
+        resetIdleTimer();
+      }).catch(() => sessionStorage.removeItem(SKEY));
+    }
+  </script>
+</body>
+</html>

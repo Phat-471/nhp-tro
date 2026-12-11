@@ -113,4 +113,22 @@ func TestGzipAndAPKDownloadHandler(t *testing.T) {
 	if upResp.SHA256 != hex.EncodeToString(sum[:]) || upResp.DownloadURL != "http://180.93.36.222:18080/downloads/nhptro-v1.0.7.apk" {
 		t.Fatalf("unexpected upload metadata: %+v", upResp)
 	}
+
+	// List APK files
+	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/apk-files", nil)
+	listReq.Header.Set("X-Admin-Token", "secret_admin_token_1234")
+	listRec := httptest.NewRecorder()
+	router.ServeHTTP(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 listing apks, got %d", listRec.Code)
+	}
+
+	// Delete uploaded APK
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/apk-files/nhptro-v1.0.7.apk", nil)
+	delReq.Header.Set("X-Admin-Token", "secret_admin_token_1234")
+	delRec := httptest.NewRecorder()
+	router.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 deleting apk, got %d (%s)", delRec.Code, delRec.Body.String())
+	}
 }

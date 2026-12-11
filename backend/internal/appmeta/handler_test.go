@@ -1,8 +1,10 @@
 package appmeta
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -102,7 +104,34 @@ func TestRequireAdminAuthAndDashboard(t *testing.T) {
 
 	recUI := httptest.NewRecorder()
 	h.ServeAdminDashboard(recUI, httptest.NewRequest(http.MethodGet, "/admin", nil))
-	if recUI.Code != http.StatusOK {
-		t.Fatalf("expected 200 for /admin HTML, got %d", recUI.Code)
+	if recUI.Code != http.StatusOK || !strings.Contains(recUI.Body.String(), "NHP Trọ Admin") {
+		t.Fatalf("expected 200 and admin title for /admin HTML, got %d", recUI.Code)
+	}
+
+	recLogo := httptest.NewRecorder()
+	h.ServeLogo(recLogo, httptest.NewRequest(http.MethodGet, "/admin/logo.png", nil))
+	if recLogo.Code != http.StatusOK || !bytes.HasPrefix(recLogo.Body.Bytes(), []byte{0x89, 'P', 'N', 'G'}) {
+		t.Fatalf("expected PNG logo bytes, got %d", recLogo.Code)
+	}
+
+	if parseDaysParam("7") != 7 || parseDaysParam("30") != 30 || parseDaysParam("999") != 14 {
+		t.Fatal("unexpected parseDaysParam behavior")
+	}
+
+	// Rate limit after 10 consecutive wrong tokens from same IP
+	for i := 0; i < 10; i++ {
+		r := httptest.NewRecorder()
+		q := httptest.NewRequest(http.MethodGet, "/api/v1/admin/overview", nil)
+		q.RemoteAddr = "10.9.8.7:12345"
+		q.Header.Set("X-Admin-Token", "bad")
+		protected(r, q)
+	}
+	lockedRec := httptest.NewRecorder()
+	lockedReq := httptest.NewRequest(http.MethodGet, "/api/v1/admin/overview", nil)
+	lockedReq.RemoteAddr = "10.9.8.7:12345"
+	lockedReq.Header.Set("X-Admin-Token", "super_secret_admin_token_123")
+	protected(lockedRec, lockedReq)
+	if lockedRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 rate-limit after 10 failures, got %d", lockedRec.Code)
 	}
 }
