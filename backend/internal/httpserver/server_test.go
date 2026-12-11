@@ -1,9 +1,13 @@
 package httpserver
 
 import (
+	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -74,5 +78,39 @@ func TestGzipAndAPKDownloadHandler(t *testing.T) {
 	router.ServeHTTP(apkRec, apkReq)
 	if apkRec.Code != http.StatusOK || apkRec.Body.String() != "PK-TEST-APK" {
 		t.Fatalf("expected APK bytes, got %d (%q)", apkRec.Code, apkRec.Body.String())
+	}
+
+	// Upload APK via admin endpoint -> verify SHA-256 and download URL
+	var bodyBuf bytes.Buffer
+	mw := multipart.NewWriter(&bodyBuf)
+	part, err := mw.CreateFormFile("apk", "nhptro-v1.0.7.apk")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	payload := []byte("MOCK-APK-CONTENT-12345")
+	_, _ = part.Write(payload)
+	_ = mw.Close()
+
+	upReq := httptest.NewRequest(http.MethodPost, "/api/v1/admin/upload-apk", &bodyBuf)
+	upReq.Host = "180.93.36.222:18080"
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upReq.Header.Set("X-Admin-Token", "secret_admin_token_1234")
+	upRec := httptest.NewRecorder()
+	router.ServeHTTP(upRec, upReq)
+	if upRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 on APK upload, got %d (%s)", upRec.Code, upRec.Body.String())
+	}
+	var upResp struct {
+		Filename    string `json:"filename"`
+		DownloadURL string `json:"download_url"`
+		SHA256      string `json:"sha256"`
+		SizeBytes   int64  `json:"size_bytes"`
+	}
+	if err := json.Unmarshal(upRec.Body.Bytes(), &upResp); err != nil {
+		t.Fatalf("decode upload resp: %v", err)
+	}
+	sum := sha256.Sum256(payload)
+	if upResp.SHA256 != hex.EncodeToString(sum[:]) || upResp.DownloadURL != "http://180.93.36.222:18080/downloads/nhptro-v1.0.7.apk" {
+		t.Fatalf("unexpected upload metadata: %+v", upResp)
 	}
 }

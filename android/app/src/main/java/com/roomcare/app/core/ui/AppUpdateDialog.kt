@@ -97,7 +97,8 @@ fun AppUpdateDialog(
                         if (AppUpdateManager.isDirectApkDownload(release.downloadUrl)) {
                             isDownloading = true
                             try {
-                                val file = AppUpdateManager.downloadApkAndVerify(
+                                val cached = AppUpdateManager.getCachedValidApk(context, release.sha256)
+                                val file = cached ?: AppUpdateManager.downloadApkAndVerify(
                                     context = context,
                                     downloadUrl = release.downloadUrl,
                                     expectedSha256 = release.sha256,

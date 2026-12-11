@@ -23,7 +23,7 @@ func Load() (Config, error) {
 		DatabaseURL:   os.Getenv("DATABASE_URL"),
 		JWTSecret:     os.Getenv("JWT_SECRET"),
 		AdminToken:    os.Getenv("ADMIN_TOKEN"),
-		APKStorageDir: getEnvOrDefault("APK_STORAGE_DIR", "/var/lib/roomcare/apk"),
+		APKStorageDir: getEnvOrDefault("APK_STORAGE_DIR", "./apk_releases"),
 	}
 
 	if cfg.DatabaseURL == "" {

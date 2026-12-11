@@ -196,6 +196,28 @@ object AppUpdateManager {
         targetFile
     }
 
+    suspend fun getCachedValidApk(
+        context: Context,
+        expectedSha256: String
+    ): File? = withContext(Dispatchers.IO) {
+        val targetFile = File(File(context.cacheDir, "apk_updates"), "nhptro_update.apk")
+        if (!targetFile.exists() || targetFile.length() == 0L) return@withContext null
+        val cleanExpected = expectedSha256.trim().lowercase()
+        if (cleanExpected.isBlank()) return@withContext targetFile
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(8192)
+        targetFile.inputStream().use { input ->
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actualHex == cleanExpected) targetFile else null
+    }
+
     fun launchUpdateAction(
         context: Context,
         apkFile: File? = null,

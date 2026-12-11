@@ -56,9 +56,9 @@ func main() {
 	srv := &http.Server{
 		Addr:              ":" + cfg.APIPort,
 		Handler:           httpserver.NewRouterWithOptions(logger, dbPool, cfg.JWTSecret, cfg.AdminToken, cfg.APKStorageDir),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       120 * time.Second,
+		WriteTimeout:      120 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 

@@ -2,12 +2,15 @@ package httpserver
 
 import (
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -46,8 +49,10 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 	mux.HandleFunc("GET /admin", appMetaHandler.ServeAdminDashboard)
 	mux.HandleFunc("GET /api/v1/app/version", appMetaHandler.CheckAppVersion)
 
-	if strings.TrimSpace(apkDir) != "" {
-		mux.HandleFunc("GET /downloads/{filename}", handleAPKDownload(apkDir))
+	resolvedApkDir := resolveWritableAPKDir(apkDir)
+	if resolvedApkDir != "" {
+		mux.HandleFunc("GET /downloads/{filename}", handleAPKDownload(resolvedApkDir))
+		mux.HandleFunc("POST /api/v1/admin/upload-apk", appMetaHandler.RequireAdmin(handleAPKUpload(resolvedApkDir)))
 	}
 
 	if db != nil {
@@ -112,6 +117,98 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 	}
 
 	return requestLoggingMiddleware(logger, gzipMiddleware(mux))
+}
+
+func resolveWritableAPKDir(configured string) string {
+	candidates := make([]string, 0, 2)
+	if trimmed := strings.TrimSpace(configured); trimmed != "" {
+		candidates = append(candidates, trimmed)
+	}
+	candidates = append(candidates, "./apk_releases")
+
+	for _, dir := range candidates {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			continue
+		}
+		probe, err := os.CreateTemp(dir, ".probe-*")
+		if err == nil {
+			name := probe.Name()
+			_ = probe.Close()
+			_ = os.Remove(name)
+			return dir
+		}
+	}
+	return ""
+}
+
+var unsafeFilenameRe = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+func handleAPKUpload(baseDir string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 80<<20)
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "INVALID_MULTIPART", "File APK không hợp lệ hoặc vượt quá 80MB")
+			return
+		}
+		file, header, err := r.FormFile("apk")
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "MISSING_FILE", "Vui lòng chọn file APK để tải lên")
+			return
+		}
+		defer file.Close()
+
+		cleanName := filepath.Base(header.Filename)
+		cleanName = unsafeFilenameRe.ReplaceAllString(cleanName, "-")
+		if !strings.HasSuffix(strings.ToLower(cleanName), ".apk") {
+			httpx.WriteError(w, http.StatusBadRequest, "INVALID_FILE", "Chỉ chấp nhận tệp định dạng .apk")
+			return
+		}
+
+		tmpFile, err := os.CreateTemp(baseDir, "upload-*.apk.tmp")
+		if err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "UPLOAD_ERROR", "Không thể ghi tệp trên máy chủ")
+			return
+		}
+		tmpPath := tmpFile.Name()
+		cleanupTemp := true
+		defer func() {
+			if cleanupTemp {
+				_ = os.Remove(tmpPath)
+			}
+		}()
+
+		hasher := sha256.New()
+		written, copyErr := io.Copy(io.MultiWriter(tmpFile, hasher), file)
+		closeErr := tmpFile.Close()
+		if copyErr != nil || closeErr != nil || written == 0 {
+			httpx.WriteError(w, http.StatusInternalServerError, "UPLOAD_ERROR", "Lỗi khi lưu dữ liệu APK")
+			return
+		}
+
+		targetPath := filepath.Join(baseDir, cleanName)
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "UPLOAD_ERROR", "Không thể hoàn tất lưu tệp APK")
+			return
+		}
+		_ = os.Chmod(targetPath, 0o644)
+		cleanupTemp = false
+
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+			scheme = "https"
+		}
+		downloadURL := "/downloads/" + cleanName
+		if r.Host != "" {
+			downloadURL = scheme + "://" + r.Host + "/downloads/" + cleanName
+		}
+
+		httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+			"filename":     cleanName,
+			"download_url": downloadURL,
+			"sha256":       hex.EncodeToString(hasher.Sum(nil)),
+			"size_bytes":   written,
+		})
+	}
 }
 
 func handleAPKDownload(baseDir string) http.HandlerFunc {

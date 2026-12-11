@@ -111,11 +111,24 @@ private sealed class AppRoute {
 class MainActivity : FragmentActivity() {
 
     private val updateCheckTick = androidx.compose.runtime.mutableIntStateOf(0)
+    private var lastAutoUpdateCheckMs: Long = 0L
+
+    override fun onResume() {
+        super.onResume()
+        val now = System.currentTimeMillis()
+        if (lastAutoUpdateCheckMs > 0L && now - lastAutoUpdateCheckMs >= 60_000L) {
+            lastAutoUpdateCheckMs = now
+            updateCheckTick.intValue += 1
+        } else if (lastAutoUpdateCheckMs == 0L) {
+            lastAutoUpdateCheckMs = now
+        }
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.getBooleanExtra(AppUpdateWorker.EXTRA_OPEN_UPDATE_CHECK, false)) {
+            lastAutoUpdateCheckMs = System.currentTimeMillis()
             updateCheckTick.intValue += 1
         }
     }

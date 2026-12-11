@@ -56,6 +56,11 @@ const adminDashboardHTML = `<!doctype html>
       <div class="row2">
         <div class="card">
           <h4 style="margin-top:0;">Phát hành phiên bản mới</h4>
+          <label class="muted">Upload file APK lên VPS (tự tạo link tải &amp; SHA-256)</label>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+            <input id="apkFile" type="file" accept=".apk" style="margin:0;flex:1;" />
+            <button type="button" class="sec" onclick="uploadApk()" style="white-space:nowrap;">Upload APK</button>
+          </div>
           <label class="muted">Version Code (số nguyên tăng dần)</label>
           <input id="vCode" type="number" placeholder="2" />
           <label class="muted">Version Name</label>
@@ -143,6 +148,29 @@ const adminDashboardHTML = `<!doctype html>
       }).join("") || "<tr><td colspan='8' class='muted'>Chưa có dữ liệu thiết bị</td></tr>";
       document.getElementById("errBody").innerHTML = (ov.recent_errors||[]).map(e => "<tr><td>" + e.version_code + "</td><td>" + esc(e.detail) + "</td><td>" + esc(e.created_at) + "</td></tr>").join("") || "<tr><td colspan='3' class='muted'>Không có lỗi</td></tr>";
       document.getElementById("relBody").innerHTML = (rels.items||[]).map(r => "<tr><td>" + r.version_code + "</td><td>" + esc(r.version_name) + "</td><td>" + (r.is_mandatory ? "Có" : "Không") + "</td><td><span class='badge'>" + (r.is_active ? "Đang bật" : "Tắt") + "</span></td><td><button class='sec' onclick='toggleRel(" + r.version_code + "," + !r.is_active + "," + r.is_mandatory + ")'>" + (r.is_active ? "Tắt" : "Bật") + "</button></td></tr>").join("") || "<tr><td colspan='5' class='muted'>Chưa phát hành bản nào</td></tr>";
+    }
+    async function uploadApk() {
+      const msg = document.getElementById("pubMsg");
+      const fileInput = document.getElementById("apkFile");
+      if (!fileInput.files || !fileInput.files[0]) {
+        msg.textContent = "Vui lòng chọn file .apk trước";
+        return;
+      }
+      msg.textContent = "Đang tải APK lên VPS...";
+      try {
+        const fd = new FormData();
+        fd.append("apk", fileInput.files[0]);
+        const res = await fetch("/api/v1/admin/upload-apk", {
+          method: "POST",
+          headers: { "X-Admin-Token": tok() },
+          body: fd
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error?.message || ("HTTP " + res.status));
+        document.getElementById("vUrl").value = data.download_url;
+        document.getElementById("vSha").value = data.sha256;
+        msg.textContent = "Đã upload " + data.filename + " (" + Math.round(data.size_bytes / 1048576 * 10) / 10 + " MB). Hãy nhập Version Code & Name rồi bấm Lưu.";
+      } catch (e) { msg.textContent = e.message; }
     }
     async function publishRelease() {
       const msg = document.getElementById("pubMsg");

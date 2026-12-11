@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -116,6 +117,10 @@ fun SettingsScreen(
     onLogout: () -> Unit
 ) {
     var subPage by remember { mutableStateOf(SettingsSubPage.MENU) }
+    val menuScope = rememberCoroutineScope()
+    var checkingMenuUpdate by remember { mutableStateOf(false) }
+    var menuUpdateStatus by remember { mutableStateOf<String?>(null) }
+    var menuAvailableRelease by remember { mutableStateOf<AppVersionResponse?>(null) }
 
     BackHandler(enabled = subPage != SettingsSubPage.MENU) {
         subPage = SettingsSubPage.MENU
@@ -125,6 +130,8 @@ fun SettingsScreen(
         when (page) {
             SettingsSubPage.MENU -> SettingsMenuPage(
                 session = session,
+                checkingUpdate = checkingMenuUpdate,
+                updateStatusMessage = menuUpdateStatus,
                 onOpenStaff = onOpenStaff,
                 onOpenMaintenance = onOpenMaintenance,
                 onOpenUtilities = { subPage = SettingsSubPage.BILLING_UTILITIES },
@@ -133,6 +140,26 @@ fun SettingsScreen(
                 onOpenBackup = { subPage = SettingsSubPage.BACKUP_RESTORE },
                 onOpenSecuritySync = { subPage = SettingsSubPage.SECURITY_SYNC },
                 onOpenNotifications = onOpenNotifications,
+                onCheckUpdate = {
+                    if (!checkingMenuUpdate) {
+                        checkingMenuUpdate = true
+                        menuUpdateStatus = null
+                        menuScope.launch {
+                            try {
+                                val info = AppUpdateManager.checkForUpdate(session.serverUrl)
+                                if (info.updateAvailable) {
+                                    menuAvailableRelease = info
+                                } else {
+                                    menuUpdateStatus = "Bạn đang dùng bản mới nhất (${BuildConfig.VERSION_NAME})"
+                                }
+                            } catch (e: Exception) {
+                                menuUpdateStatus = toUserFriendlyError(e, "Không thể kiểm tra cập nhật lúc này.")
+                            } finally {
+                                checkingMenuUpdate = false
+                            }
+                        }
+                    }
+                },
                 onOpenAbout = { subPage = SettingsSubPage.ABOUT },
                 onLogout = onLogout
             )
@@ -218,11 +245,22 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (menuAvailableRelease != null) {
+        AppUpdateDialog(
+            release = menuAvailableRelease!!,
+            sessionStore = sessionStore,
+            serverUrl = session.serverUrl,
+            onDismiss = { menuAvailableRelease = null }
+        )
+    }
 }
 
 @Composable
 private fun SettingsMenuPage(
     session: UserSession,
+    checkingUpdate: Boolean,
+    updateStatusMessage: String?,
     onOpenStaff: () -> Unit,
     onOpenMaintenance: () -> Unit,
     onOpenUtilities: () -> Unit,
@@ -231,6 +269,7 @@ private fun SettingsMenuPage(
     onOpenBackup: () -> Unit,
     onOpenSecuritySync: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onOpenAbout: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -340,6 +379,22 @@ private fun SettingsMenuPage(
                         label = "Thông báo",
                         onClick = onOpenNotifications
                     )
+                    HorizontalDivider(color = RoomCareColors.BorderLight)
+                    SettingsMenuItem(
+                        icon = Icons.Filled.SystemUpdate,
+                        iconTint = RoomCareColors.TealText,
+                        iconBg = RoomCareColors.TealBg,
+                        label = if (checkingUpdate) "Đang kiểm tra cập nhật..." else "Cập nhật ứng dụng (v${BuildConfig.VERSION_NAME})",
+                        onClick = onCheckUpdate
+                    )
+                    if (!updateStatusMessage.isNullOrBlank()) {
+                        Text(
+                            text = updateStatusMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = RoomCareColors.PrimaryBlue,
+                            modifier = Modifier.padding(start = 66.dp, end = 16.dp, bottom = 8.dp)
+                        )
+                    }
                     HorizontalDivider(color = RoomCareColors.BorderLight)
                     SettingsMenuItem(
                         icon = Icons.Filled.Info,
