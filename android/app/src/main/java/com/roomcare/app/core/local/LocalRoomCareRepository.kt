@@ -46,6 +46,7 @@ import com.roomcare.app.core.network.RoomCareApi
 import com.roomcare.app.core.network.RoomSyncEngine
 import com.roomcare.app.core.network.SyncReport
 import com.roomcare.app.core.network.UpdateMaintenanceStatusRequest
+import com.roomcare.app.core.network.UpdateOrgSettingsRequest
 import com.roomcare.app.core.network.UpdateRoomRequest
 import com.roomcare.app.core.network.UpdateStaffPermissionsRequest
 import com.roomcare.app.core.ui.BusinessException
@@ -735,7 +736,9 @@ class LocalRoomCareRepository(
         val remote = activeRemoteSession()
         if (remote != null) {
             try {
-                val saved = createApiForUrl(remote.serverUrl, remote.accessToken).updateSettings(request = req)
+                val saved = createApiForUrl(remote.serverUrl, remote.accessToken).updateSettings(
+                    request = UpdateOrgSettingsRequest.fromDto(req)
+                )
                 dao.upsertOrganization(
                     OrganizationEntity(
                         id = orgId,

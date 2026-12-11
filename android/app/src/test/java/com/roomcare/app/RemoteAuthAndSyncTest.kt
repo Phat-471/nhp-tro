@@ -496,4 +496,47 @@ class RemoteAuthAndSyncTest {
         assertTrue(called.contains("POST /api/v1/contracts"))
         assertTrue(called.contains("POST /api/v1/invoices"))
     }
+
+    @Test
+    fun updateSettings_serializesWithoutOrganizationIdField() = runBlocking<Unit> {
+        val dao = SyncMemoryDao()
+        val sessionRef = AtomicReference(
+            UserSession(
+                accessToken = "jwt-owner",
+                userId = "u1",
+                organizationId = "org1",
+                role = "owner",
+                serverUrl = "https://api.nhptro.vn/"
+            )
+        )
+        dao.insertOrganization(OrganizationEntity(id = "org1", name = "Nhà Trọ A"))
+        val capturedBody = AtomicReference("")
+        val repo = buildTestRepo(dao, sessionRef) { req ->
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            capturedBody.set(buf.readUtf8())
+            jsonResponse(
+                req, 200,
+                """{"organization_id":"org1","name":"Nhà Trọ A","billing_day":1,"electricity_unit_price":3500,"water_billing_mode":"per_cubic_meter","water_unit_price":20000,"bank_bin":"970407","bank_account_no":"9974194305","bank_account_name":"NONG HOANG PHAT"}"""
+            )
+        }
+
+        repo.updateSettings(
+            "org1",
+            com.roomcare.app.core.network.OrgSettingsDto(
+                organizationId = "org1",
+                name = "Nhà Trọ A",
+                billingDay = 1,
+                electricityUnitPrice = 3500L,
+                waterBillingMode = "per_cubic_meter",
+                waterUnitPrice = 20000L,
+                bankBin = "970407",
+                bankAccountNo = "9974194305",
+                bankAccountName = "NONG HOANG PHAT"
+            )
+        )
+        assertTrue(!capturedBody.get().contains("\"organization_id\""))
+        assertEquals(3500L, dao.getOrganization("org1")?.electricityUnitPrice)
+        assertEquals("970407", dao.getOrganization("org1")?.bankBin)
+    }
 }

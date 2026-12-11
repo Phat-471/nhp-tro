@@ -190,7 +190,7 @@ class RoomSyncEngine(
         when (op.entityType) {
             "settings" -> {
                 val req = gson.fromJson(op.payloadJson, OrgSettingsDto::class.java)
-                api.updateSettings(request = req)
+                api.updateSettings(request = UpdateOrgSettingsRequest.fromDto(req))
             }
             "property" -> {
                 val p = gson.fromJson(op.payloadJson, OutboxPropertyPayload::class.java)

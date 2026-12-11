@@ -126,6 +126,30 @@ data class OrgSettingsDto(
     @SerializedName("bank_account_name") val bankAccountName: String
 )
 
+data class UpdateOrgSettingsRequest(
+    val name: String,
+    @SerializedName("billing_day") val billingDay: Int,
+    @SerializedName("electricity_unit_price") val electricityUnitPrice: Long,
+    @SerializedName("water_billing_mode") val waterBillingMode: String,
+    @SerializedName("water_unit_price") val waterUnitPrice: Long,
+    @SerializedName("bank_bin") val bankBin: String,
+    @SerializedName("bank_account_no") val bankAccountNo: String,
+    @SerializedName("bank_account_name") val bankAccountName: String
+) {
+    companion object {
+        fun fromDto(dto: OrgSettingsDto) = UpdateOrgSettingsRequest(
+            name = dto.name,
+            billingDay = dto.billingDay,
+            electricityUnitPrice = dto.electricityUnitPrice,
+            waterBillingMode = dto.waterBillingMode,
+            waterUnitPrice = dto.waterUnitPrice,
+            bankBin = dto.bankBin,
+            bankAccountNo = dto.bankAccountNo,
+            bankAccountName = dto.bankAccountName
+        )
+    }
+}
+
 data class ServiceDto(
     val id: String,
     val name: String,
@@ -431,7 +455,7 @@ interface RoomCareApi {
     @PUT("api/v1/organization/settings")
     suspend fun updateSettings(
         @Header("Authorization") bearerToken: String? = null,
-        @Body request: OrgSettingsDto
+        @Body request: UpdateOrgSettingsRequest
     ): OrgSettingsDto
 
     @GET("api/v1/staff")

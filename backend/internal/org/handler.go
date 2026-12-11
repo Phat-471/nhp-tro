@@ -30,6 +30,7 @@ type Settings struct {
 }
 
 type updateSettingsRequest struct {
+	OrganizationID       string `json:"organization_id"`
 	Name                 string `json:"name"`
 	BillingDay           int16  `json:"billing_day"`
 	ElectricityUnitPrice int64  `json:"electricity_unit_price"`
