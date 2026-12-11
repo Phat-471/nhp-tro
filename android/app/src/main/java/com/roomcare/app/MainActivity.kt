@@ -1,5 +1,6 @@
 package com.roomcare.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -63,6 +64,8 @@ import com.roomcare.app.core.network.AppUpdateManager
 import com.roomcare.app.core.network.AppVersionResponse
 import com.roomcare.app.core.ui.AppUpdateDialog
 import com.roomcare.app.core.ui.BiometricHelper
+import com.roomcare.app.core.worker.AppUpdateWorker
+import com.roomcare.app.core.worker.BillingReminderWorker
 import com.roomcare.app.core.worker.SyncOutboxWorker
 import com.roomcare.app.feature.auth.LoginScreen
 import com.roomcare.app.feature.billing.CreateInvoiceScreen
@@ -107,6 +110,16 @@ private sealed class AppRoute {
 
 class MainActivity : FragmentActivity() {
 
+    private val updateCheckTick = androidx.compose.runtime.mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(AppUpdateWorker.EXTRA_OPEN_UPDATE_CHECK, false)) {
+            updateCheckTick.intValue += 1
+        }
+    }
+
     private fun promptBiometric(onSuccess: () -> Unit, onError: (String) -> Unit) {
         BiometricHelper.authenticate(
             activity = this,
@@ -120,6 +133,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        BillingReminderWorker.scheduleDaily(applicationContext)
+        AppUpdateWorker.schedulePeriodic(applicationContext)
         val sessionStore = SessionStore(applicationContext)
         val db = RoomCareDatabase.getInstance(applicationContext)
         val currentSessionRef = AtomicReference(UserSession())
@@ -155,9 +170,23 @@ class MainActivity : FragmentActivity() {
                     val initialSession = sessionStore.sessionFlow.first()
                     val installId = sessionStore.getOrCreateInstallId()
                     if (sessionStore.consumeFirstInstallFlag()) {
-                        AppUpdateManager.sendAnonymousTelemetry(initialSession.serverUrl, installId, "install")
+                        AppUpdateManager.sendAnonymousTelemetry(
+                            serverUrl = initialSession.serverUrl,
+                            installId = installId,
+                            eventType = "install",
+                            context = applicationContext
+                        )
                     }
-                    AppUpdateManager.sendAnonymousTelemetry(initialSession.serverUrl, installId, "app_open")
+                    AppUpdateManager.sendAnonymousTelemetry(
+                        serverUrl = initialSession.serverUrl,
+                        installId = installId,
+                        eventType = "app_open",
+                        context = applicationContext
+                    )
+                }
+
+                LaunchedEffect(updateCheckTick.intValue) {
+                    val initialSession = sessionStore.sessionFlow.first()
                     val latest = runCatching { AppUpdateManager.checkForUpdate(initialSession.serverUrl) }.getOrNull()
                     if (latest != null && latest.updateAvailable) {
                         pendingUpdate = latest

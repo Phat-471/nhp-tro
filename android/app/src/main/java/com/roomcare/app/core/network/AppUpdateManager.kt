@@ -1,9 +1,13 @@
 package com.roomcare.app.core.network
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.roomcare.app.BuildConfig
@@ -15,7 +19,19 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+
+data class DeviceDiagnostics(
+    val locale: String = "vi-VN",
+    val networkType: String = "",
+    val screenResolution: String = "",
+    val totalRamMb: Int = 0,
+    val freeStorageMb: Int = 0,
+    val cpuAbi: String = "",
+    val timezone: String = ""
+)
 
 object AppUpdateManager {
 
@@ -44,11 +60,50 @@ object AppUpdateManager {
         }
     }
 
+    fun collectDeviceDiagnostics(context: Context): DeviceDiagnostics {
+        val metrics = context.resources.displayMetrics
+        val resolution = "${metrics.widthPixels}x${metrics.heightPixels}"
+        val totalRamMb = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val memInfo = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            (memInfo.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(0)
+        }.getOrDefault(0)
+        val freeStorageMb = runCatching {
+            val stat = StatFs(context.filesDir.absolutePath)
+            (stat.availableBytes / (1024L * 1024L)).toInt().coerceAtLeast(0)
+        }.getOrDefault(0)
+        val networkType = runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            when {
+                caps == null -> "offline"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                else -> "other"
+            }
+        }.getOrDefault("")
+        val abi = runCatching { (Build.SUPPORTED_ABIS as Array<String>?)?.firstOrNull().orEmpty() }.getOrDefault("").take(32)
+        val timezone = runCatching { TimeZone.getDefault().id }.getOrDefault("").take(48)
+        val locale = runCatching { Locale.getDefault().toLanguageTag() }.getOrDefault("vi-VN").ifBlank { "vi-VN" }.take(20)
+        return DeviceDiagnostics(
+            locale = locale,
+            networkType = networkType,
+            screenResolution = resolution,
+            totalRamMb = totalRamMb,
+            freeStorageMb = freeStorageMb,
+            cpuAbi = abi,
+            timezone = timezone
+        )
+    }
+
     suspend fun sendAnonymousTelemetry(
         serverUrl: String,
         installId: String,
         eventType: String,
         detail: String = "",
+        context: Context? = null,
         enforceHttps: Boolean = BuildConfig.ENFORCE_HTTPS,
         apiFactory: (String) -> RoomCareApi = { url -> ApiClient.create(url) }
     ) {
@@ -58,6 +113,11 @@ object AppUpdateManager {
 
         val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80)
         val osVersion = "Android ${Build.VERSION.RELEASE}".trim().take(40)
+        val diag = context?.let { collectDeviceDiagnostics(it) } ?: DeviceDiagnostics(
+            locale = runCatching { Locale.getDefault().toLanguageTag() }.getOrDefault("vi-VN").ifBlank { "vi-VN" }.take(20),
+            cpuAbi = runCatching { (Build.SUPPORTED_ABIS as Array<String>?)?.firstOrNull().orEmpty() }.getOrDefault("").take(32),
+            timezone = runCatching { TimeZone.getDefault().id }.getOrDefault("").take(48)
+        )
 
         runCatching {
             apiFactory(cleanUrl).recordTelemetry(
@@ -68,6 +128,13 @@ object AppUpdateManager {
                     appVersionName = BuildConfig.VERSION_NAME,
                     deviceModel = deviceModel,
                     osVersion = osVersion,
+                    locale = diag.locale,
+                    networkType = diag.networkType,
+                    screenResolution = diag.screenResolution,
+                    totalRamMb = diag.totalRamMb,
+                    freeStorageMb = diag.freeStorageMb,
+                    cpuAbi = diag.cpuAbi,
+                    timezone = diag.timezone,
                     detail = detail.take(240)
                 )
             )

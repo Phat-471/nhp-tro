@@ -325,6 +325,12 @@ data class TelemetryRequest(
     @SerializedName("device_model") val deviceModel: String = "",
     @SerializedName("os_version") val osVersion: String = "",
     val locale: String = "vi-VN",
+    @SerializedName("network_type") val networkType: String = "",
+    @SerializedName("screen_resolution") val screenResolution: String = "",
+    @SerializedName("total_ram_mb") val totalRamMb: Int = 0,
+    @SerializedName("free_storage_mb") val freeStorageMb: Int = 0,
+    @SerializedName("cpu_abi") val cpuAbi: String = "",
+    val timezone: String = "",
     val detail: String = ""
 )
 

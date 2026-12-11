@@ -8,15 +8,24 @@ import (
 
 func TestValidateTelemetryRequest(t *testing.T) {
 	valid := TelemetryRequest{
-		InstallID:      "11111111-1111-1111-1111-111111111111",
-		EventType:      "app_open",
-		AppVersionCode: 1,
-		AppVersionName: "1.0.0",
-		DeviceModel:    "Samsung SM-S926B",
-		OSVersion:      "Android 15",
+		InstallID:        "11111111-1111-1111-1111-111111111111",
+		EventType:        "app_open",
+		AppVersionCode:   1,
+		AppVersionName:   "1.0.0",
+		DeviceModel:      "Samsung SM-S926B",
+		OSVersion:        "Android 15",
+		NetworkType:      " WIFI ",
+		ScreenResolution: "1080x2340",
+		TotalRamMB:       -100,
+		FreeStorageMB:    25600,
+		CPUABI:           "arm64-v8a",
+		Timezone:         "Asia/Ho_Chi_Minh",
 	}
 	if msg := ValidateTelemetryRequest(&valid); msg != "" {
 		t.Fatalf("expected valid telemetry, got error: %s", msg)
+	}
+	if valid.NetworkType != "wifi" || valid.TotalRamMB != 0 || valid.CPUABI != "arm64-v8a" {
+		t.Fatalf("expected sanitized device fields, got %+v", valid)
 	}
 
 	invalidEvent := valid

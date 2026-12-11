@@ -75,12 +75,16 @@ class AppUpdateManagerTest {
         assertFalse(AppUpdateManager.isDirectApkDownload("https://play.google.com/store/apps/details?id=com.roomcare.app"))
 
         val recordedEvent = AtomicReference("")
+        val recordedBody = AtomicReference("")
         val api = ApiClient.create(
             baseUrl = "https://api.nhptro.vn/",
             customClient = OkHttpClient.Builder()
                 .addInterceptor(Interceptor { chain ->
                     val req = chain.request()
                     recordedEvent.set(req.url.encodedPath)
+                    val buf = okio.Buffer()
+                    req.body?.writeTo(buf)
+                    recordedBody.set(buf.readUtf8())
                     Response.Builder()
                         .request(req)
                         .protocol(Protocol.HTTP_1_1)
@@ -100,5 +104,7 @@ class AppUpdateManagerTest {
             apiFactory = { api }
         )
         assertEquals("/api/v1/app/telemetry", recordedEvent.get())
+        assertTrue(recordedBody.get().contains("\"timezone\""))
+        assertTrue(recordedBody.get().contains("\"network_type\""))
     }
 }

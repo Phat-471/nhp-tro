@@ -3,6 +3,7 @@ package com.roomcare.app.core.local
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.roomcare.app.BuildConfig
@@ -51,6 +52,7 @@ class SessionStore(private val context: Context) {
         val SERVER_URL = stringPreferencesKey("server_url")
         val INSTALL_ID = stringPreferencesKey("install_id")
         val INSTALL_REPORTED = booleanPreferencesKey("install_reported")
+        val LAST_NOTIFIED_UPDATE_CODE = intPreferencesKey("last_notified_update_code")
         val BIOMETRIC_VAULT = stringPreferencesKey("biometric_vault")
     }
 
@@ -142,6 +144,16 @@ class SessionStore(private val context: Context) {
             prefs[Keys.INSTALL_REPORTED] = true
         }
         return true
+    }
+
+    suspend fun getLastNotifiedUpdateCode(): Int {
+        return context.dataStore.data.first()[Keys.LAST_NOTIFIED_UPDATE_CODE] ?: 0
+    }
+
+    suspend fun setLastNotifiedUpdateCode(versionCode: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_NOTIFIED_UPDATE_CODE] = versionCode
+        }
     }
 
     suspend fun clear() {

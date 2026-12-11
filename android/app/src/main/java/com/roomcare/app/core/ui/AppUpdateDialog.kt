@@ -91,7 +91,8 @@ fun AppUpdateDialog(
                             serverUrl = serverUrl,
                             installId = installId,
                             eventType = "download_apk",
-                            detail = "target=${release.latestVersionCode}"
+                            detail = "target=${release.latestVersionCode}",
+                            context = context
                         )
                         if (AppUpdateManager.isDirectApkDownload(release.downloadUrl)) {
                             isDownloading = true
@@ -107,7 +108,8 @@ fun AppUpdateDialog(
                                     serverUrl = serverUrl,
                                     installId = installId,
                                     eventType = "update_started",
-                                    detail = "target=${release.latestVersionCode}"
+                                    detail = "target=${release.latestVersionCode}",
+                                    context = context
                                 )
                                 AppUpdateManager.launchUpdateAction(context, apkFile = file)
                             } catch (e: Exception) {

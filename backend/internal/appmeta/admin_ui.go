@@ -91,6 +91,16 @@ const adminDashboardHTML = `<!doctype html>
       </div>
 
       <div class="card">
+        <h4 style="margin-top:0;">Thiết bị hoạt động gần đây &amp; thông số kỹ thuật (ẩn danh)</h4>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Mạng</th><th>Màn hình</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối (UTC)</th></tr></thead>
+            <tbody id="instBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
         <h4 style="margin-top:0;">Sự cố gần đây (ẩn danh)</h4>
         <table><thead><tr><th>Version</th><th>Chi tiết</th><th>Thời gian (UTC)</th></tr></thead><tbody id="errBody"></tbody></table>
       </div>
@@ -100,6 +110,7 @@ const adminDashboardHTML = `<!doctype html>
   <script>
     const SKEY = "nhp_admin_tok";
     function tok() { return sessionStorage.getItem(SKEY) || ""; }
+    function esc(s) { return String(s || "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
     async function api(path, opt = {}) {
       const res = await fetch(path, { ...opt, headers: { "Content-Type":"application/json", "X-Admin-Token": tok(), ...(opt.headers||{}) } });
       const data = await res.json().catch(() => ({}));
@@ -123,10 +134,15 @@ const adminDashboardHTML = `<!doctype html>
       document.getElementById("kMau").textContent = ov.mau_30d;
       document.getElementById("kDl").textContent = ov.apk_downloads;
       document.getElementById("kErr").textContent = ov.errors_7d;
-      document.getElementById("verBody").innerHTML = (ov.version_breakdown||[]).map(v => "<tr><td>" + v.version_name + " (" + v.version_code + ")</td><td>" + v.count + "</td></tr>").join("") || "<tr><td colspan='2' class='muted'>Chưa có dữ liệu</td></tr>";
-      document.getElementById("devBody").innerHTML = (ov.device_breakdown||[]).map(d => "<tr><td>" + d.device_model + "</td><td>" + d.os_version + "</td><td>" + d.count + "</td></tr>").join("") || "<tr><td colspan='3' class='muted'>Chưa có dữ liệu</td></tr>";
-      document.getElementById("errBody").innerHTML = (ov.recent_errors||[]).map(e => "<tr><td>" + e.version_code + "</td><td>" + e.detail + "</td><td>" + e.created_at + "</td></tr>").join("") || "<tr><td colspan='3' class='muted'>Không có lỗi</td></tr>";
-      document.getElementById("relBody").innerHTML = (rels.items||[]).map(r => "<tr><td>" + r.version_code + "</td><td>" + r.version_name + "</td><td>" + (r.is_mandatory ? "Có" : "Không") + "</td><td><span class='badge'>" + (r.is_active ? "Đang bật" : "Tắt") + "</span></td><td><button class='sec' onclick='toggleRel(" + r.version_code + "," + !r.is_active + "," + r.is_mandatory + ")'>" + (r.is_active ? "Tắt" : "Bật") + "</button></td></tr>").join("") || "<tr><td colspan='5' class='muted'>Chưa phát hành bản nào</td></tr>";
+      document.getElementById("verBody").innerHTML = (ov.version_breakdown||[]).map(v => "<tr><td>" + esc(v.version_name) + " (" + v.version_code + ")</td><td>" + v.count + "</td></tr>").join("") || "<tr><td colspan='2' class='muted'>Chưa có dữ liệu</td></tr>";
+      document.getElementById("devBody").innerHTML = (ov.device_breakdown||[]).map(d => "<tr><td>" + esc(d.device_model) + "</td><td>" + esc(d.os_version) + "</td><td>" + d.count + "</td></tr>").join("") || "<tr><td colspan='3' class='muted'>Chưa có dữ liệu</td></tr>";
+      document.getElementById("instBody").innerHTML = (ov.recent_installs||[]).map(i => {
+        const ram = i.total_ram_mb > 0 ? Math.round(i.total_ram_mb / 1024 * 10) / 10 + "GB" : "-";
+        const freeGb = i.free_storage_mb > 0 ? Math.round(i.free_storage_mb / 1024 * 10) / 10 + "GB" : "-";
+        return "<tr><td><strong>" + esc(i.device_model || "-") + "</strong><div class='muted'>" + esc(i.os_version) + "</div></td><td>" + esc(i.app_version_name) + "</td><td>" + esc(i.network_type || "-") + "</td><td>" + esc(i.screen_resolution || "-") + "</td><td>" + ram + " / " + freeGb + "</td><td>" + esc(i.cpu_abi || "-") + "<div class='muted'>" + esc(i.timezone || i.locale) + "</div></td><td>" + i.launch_count + "</td><td>" + esc(i.last_seen_at) + "</td></tr>";
+      }).join("") || "<tr><td colspan='8' class='muted'>Chưa có dữ liệu thiết bị</td></tr>";
+      document.getElementById("errBody").innerHTML = (ov.recent_errors||[]).map(e => "<tr><td>" + e.version_code + "</td><td>" + esc(e.detail) + "</td><td>" + esc(e.created_at) + "</td></tr>").join("") || "<tr><td colspan='3' class='muted'>Không có lỗi</td></tr>";
+      document.getElementById("relBody").innerHTML = (rels.items||[]).map(r => "<tr><td>" + r.version_code + "</td><td>" + esc(r.version_name) + "</td><td>" + (r.is_mandatory ? "Có" : "Không") + "</td><td><span class='badge'>" + (r.is_active ? "Đang bật" : "Tắt") + "</span></td><td><button class='sec' onclick='toggleRel(" + r.version_code + "," + !r.is_active + "," + r.is_mandatory + ")'>" + (r.is_active ? "Tắt" : "Bật") + "</button></td></tr>").join("") || "<tr><td colspan='5' class='muted'>Chưa phát hành bản nào</td></tr>";
     }
     async function publishRelease() {
       const msg = document.getElementById("pubMsg");

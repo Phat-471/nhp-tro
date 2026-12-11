@@ -47,14 +47,20 @@ type ReleaseDto struct {
 }
 
 type TelemetryRequest struct {
-	InstallID      string `json:"install_id"`
-	EventType      string `json:"event_type"`
-	AppVersionCode int    `json:"app_version_code"`
-	AppVersionName string `json:"app_version_name"`
-	DeviceModel    string `json:"device_model"`
-	OSVersion      string `json:"os_version"`
-	Locale         string `json:"locale"`
-	Detail         string `json:"detail"`
+	InstallID        string `json:"install_id"`
+	EventType        string `json:"event_type"`
+	AppVersionCode   int    `json:"app_version_code"`
+	AppVersionName   string `json:"app_version_name"`
+	DeviceModel      string `json:"device_model"`
+	OSVersion        string `json:"os_version"`
+	Locale           string `json:"locale"`
+	NetworkType      string `json:"network_type"`
+	ScreenResolution string `json:"screen_resolution"`
+	TotalRamMB       int    `json:"total_ram_mb"`
+	FreeStorageMB    int    `json:"free_storage_mb"`
+	CPUABI           string `json:"cpu_abi"`
+	Timezone         string `json:"timezone"`
+	Detail           string `json:"detail"`
 }
 
 type UpsertReleaseRequest struct {
@@ -85,15 +91,31 @@ type ErrorEventItem struct {
 	CreatedAt   string `json:"created_at"`
 }
 
+type DeviceDetailItem struct {
+	DeviceModel      string `json:"device_model"`
+	OSVersion        string `json:"os_version"`
+	AppVersionName   string `json:"app_version_name"`
+	NetworkType      string `json:"network_type"`
+	ScreenResolution string `json:"screen_resolution"`
+	TotalRamMB       int    `json:"total_ram_mb"`
+	FreeStorageMB    int    `json:"free_storage_mb"`
+	CPUABI           string `json:"cpu_abi"`
+	Timezone         string `json:"timezone"`
+	Locale           string `json:"locale"`
+	LaunchCount      int    `json:"launch_count"`
+	LastSeenAt       string `json:"last_seen_at"`
+}
+
 type OverviewStats struct {
-	TotalInstalls    int              `json:"total_installs"`
-	DAU24h           int              `json:"dau_24h"`
-	MAU30d           int              `json:"mau_30d"`
-	APKDownloads     int              `json:"apk_downloads"`
-	Errors7d         int              `json:"errors_7d"`
-	VersionBreakdown []VersionCount   `json:"version_breakdown"`
-	DeviceBreakdown  []DeviceCount    `json:"device_breakdown"`
-	RecentErrors     []ErrorEventItem `json:"recent_errors"`
+	TotalInstalls    int                `json:"total_installs"`
+	DAU24h           int                `json:"dau_24h"`
+	MAU30d           int                `json:"mau_30d"`
+	APKDownloads     int                `json:"apk_downloads"`
+	Errors7d         int                `json:"errors_7d"`
+	VersionBreakdown []VersionCount     `json:"version_breakdown"`
+	DeviceBreakdown  []DeviceCount      `json:"device_breakdown"`
+	RecentInstalls   []DeviceDetailItem `json:"recent_installs"`
+	RecentErrors     []ErrorEventItem   `json:"recent_errors"`
 }
 
 func IsValidEventType(eventType string) bool {
@@ -115,6 +137,16 @@ func ValidateTelemetryRequest(req *TelemetryRequest) string {
 	if req.Locale == "" {
 		req.Locale = "vi-VN"
 	}
+	req.NetworkType = truncateRunes(strings.ToLower(strings.TrimSpace(req.NetworkType)), 20)
+	req.ScreenResolution = truncateRunes(strings.TrimSpace(req.ScreenResolution), 24)
+	if req.TotalRamMB < 0 {
+		req.TotalRamMB = 0
+	}
+	if req.FreeStorageMB < 0 {
+		req.FreeStorageMB = 0
+	}
+	req.CPUABI = truncateRunes(strings.TrimSpace(req.CPUABI), 32)
+	req.Timezone = truncateRunes(strings.TrimSpace(req.Timezone), 48)
 	req.Detail = truncateRunes(strings.TrimSpace(req.Detail), 240)
 
 	if len(req.InstallID) != 36 {
@@ -228,16 +260,27 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = tx.Rollback(r.Context()) }()
 
 	_, err = tx.Exec(r.Context(), `
-		INSERT INTO app_installs (install_id, app_version_code, app_version_name, device_model, os_version, locale)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO app_installs (
+			install_id, app_version_code, app_version_name, device_model, os_version, locale,
+			network_type, screen_resolution, total_ram_mb, free_storage_mb, cpu_abi, timezone
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (install_id) DO UPDATE SET
 			app_version_code = EXCLUDED.app_version_code,
 			app_version_name = EXCLUDED.app_version_name,
 			device_model = CASE WHEN EXCLUDED.device_model <> '' THEN EXCLUDED.device_model ELSE app_installs.device_model END,
 			os_version = CASE WHEN EXCLUDED.os_version <> '' THEN EXCLUDED.os_version ELSE app_installs.os_version END,
+			locale = CASE WHEN EXCLUDED.locale <> '' THEN EXCLUDED.locale ELSE app_installs.locale END,
+			network_type = CASE WHEN EXCLUDED.network_type <> '' THEN EXCLUDED.network_type ELSE app_installs.network_type END,
+			screen_resolution = CASE WHEN EXCLUDED.screen_resolution <> '' THEN EXCLUDED.screen_resolution ELSE app_installs.screen_resolution END,
+			total_ram_mb = CASE WHEN EXCLUDED.total_ram_mb > 0 THEN EXCLUDED.total_ram_mb ELSE app_installs.total_ram_mb END,
+			free_storage_mb = CASE WHEN EXCLUDED.free_storage_mb > 0 THEN EXCLUDED.free_storage_mb ELSE app_installs.free_storage_mb END,
+			cpu_abi = CASE WHEN EXCLUDED.cpu_abi <> '' THEN EXCLUDED.cpu_abi ELSE app_installs.cpu_abi END,
+			timezone = CASE WHEN EXCLUDED.timezone <> '' THEN EXCLUDED.timezone ELSE app_installs.timezone END,
 			last_seen_at = NOW(),
-			launch_count = app_installs.launch_count + CASE WHEN $7 = 'app_open' THEN 1 ELSE 0 END
-	`, req.InstallID, req.AppVersionCode, req.AppVersionName, req.DeviceModel, req.OSVersion, req.Locale, req.EventType)
+			launch_count = app_installs.launch_count + CASE WHEN $13 = 'app_open' THEN 1 ELSE 0 END
+	`, req.InstallID, req.AppVersionCode, req.AppVersionName, req.DeviceModel, req.OSVersion, req.Locale,
+		req.NetworkType, req.ScreenResolution, req.TotalRamMB, req.FreeStorageMB, req.CPUABI, req.Timezone, req.EventType)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể ghi nhận thiết bị")
 		return
@@ -264,6 +307,7 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 	stats := OverviewStats{
 		VersionBreakdown: make([]VersionCount, 0),
 		DeviceBreakdown:  make([]DeviceCount, 0),
+		RecentInstalls:   make([]DeviceDetailItem, 0),
 		RecentErrors:     make([]ErrorEventItem, 0),
 	}
 
@@ -338,6 +382,29 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 			var item ErrorEventItem
 			if eRows.Scan(&item.VersionCode, &item.Detail, &item.CreatedAt) == nil {
 				stats.RecentErrors = append(stats.RecentErrors, item)
+			}
+		}
+	}
+
+	riRows, err := h.db.Query(r.Context(), `
+		SELECT device_model, os_version, app_version_name, network_type, screen_resolution,
+		       total_ram_mb, free_storage_mb, cpu_abi, timezone, locale, launch_count,
+		       to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM app_installs
+		ORDER BY last_seen_at DESC
+		LIMIT 25
+	`)
+	if err == nil {
+		defer riRows.Close()
+		for riRows.Next() {
+			var item DeviceDetailItem
+			if riRows.Scan(
+				&item.DeviceModel, &item.OSVersion, &item.AppVersionName,
+				&item.NetworkType, &item.ScreenResolution, &item.TotalRamMB,
+				&item.FreeStorageMB, &item.CPUABI, &item.Timezone,
+				&item.Locale, &item.LaunchCount, &item.LastSeenAt,
+			) == nil {
+				stats.RecentInstalls = append(stats.RecentInstalls, item)
 			}
 		}
 	}
