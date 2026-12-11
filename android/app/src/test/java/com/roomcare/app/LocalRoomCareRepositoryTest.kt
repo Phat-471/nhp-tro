@@ -3,6 +3,7 @@ package com.roomcare.app
 import com.roomcare.app.core.local.BackupCrypto
 import com.roomcare.app.core.local.LocalRoomCareRepository
 import com.roomcare.app.core.local.UserSession
+import com.roomcare.app.core.network.AuthResponse
 import com.roomcare.app.core.local.db.ContractEntity
 import com.roomcare.app.core.local.db.ExpenseEntity
 import com.roomcare.app.core.local.db.InvoiceEntity
@@ -149,6 +150,31 @@ class LocalRoomCareRepositoryTest {
         override suspend fun deleteSyncOp(orgId: String, opId: String) { syncOutbox.remove(opId) }
     }
 
+    private suspend fun seedTestOrganization(repo: LocalRoomCareRepository): AuthResponse {
+        val auth = repo.registerOwner(
+            organizationName = "Khu trọ Test",
+            fullName = "Chủ trọ Test",
+            phone = "0901234567",
+            password = "secret12"
+        )
+        val propId = repo.listProperties(auth.organizationId).first().id
+        repo.createRoom(auth.organizationId, propId, "P101", 1, 15, "Phòng đơn", 4000000, 1000000, "occupied", "Nguyễn Văn A", "0987654321")
+        repo.createRoom(auth.organizationId, propId, "P102", 1, 18, "Phòng đơn", 4500000, 2000000, "occupied", "Trần Thị B", "0912345678")
+        repo.createRoom(auth.organizationId, propId, "P103", 1, 20, "Phòng rộng", 3800000, 0, "vacant", "", "")
+        repo.createRoom(auth.organizationId, propId, "P201", 2, 18, "Phòng đơn", 4500000, 2000000, "occupied", "Lê Văn C", "0933445566")
+        val rooms = repo.listRooms(auth.organizationId, "")
+        rooms.firstOrNull { it.code == "P101" }?.let { p101 ->
+            repo.recordMeterReading(auth.organizationId, p101.id, "2026-12", 1100, 1200, 40, 50)
+            val inv = repo.createInvoiceForRoom(auth.organizationId, p101.id, "2026-12", 50000)
+            repo.recordPayment(auth.organizationId, inv.id, inv.totalAmount, "bank_transfer")
+        }
+        rooms.firstOrNull { it.code == "P102" }?.let { p102 ->
+            repo.recordMeterReading(auth.organizationId, p102.id, "2026-12", 800, 900, 20, 30)
+            repo.createInvoiceForRoom(auth.organizationId, p102.id, "2026-12", 50000)
+        }
+        return auth
+    }
+
     @Test
     fun fullMvpFeatures_workEndToEnd() = runBlocking<Unit> {
         val dao = InMemoryDao()
@@ -157,7 +183,7 @@ class LocalRoomCareRepositoryTest {
         assertFalse(repo.isOrganizationExists("stale-org-id"))
         assertEquals("Vietcombank", VietnamBanks.findByBin("970436")?.shortName)
 
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         assertTrue(repo.isOrganizationExists(auth.organizationId))
 
         // 1. Property update
@@ -236,7 +262,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun duplicatePeriodInvoice_updatesUnpaidButBlocksPaidOrPartial() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         val p201 = repo.listRooms(auth.organizationId).first { it.code == "P201" }
 
         val first = repo.createInvoiceForRoom(auth.organizationId, p201.id, "2026-10", 0)
@@ -257,7 +283,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun payments_partialOverpaymentAndPaidImmutability() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         val p201 = repo.listRooms(auth.organizationId).first { it.code == "P201" }
 
         val inv = repo.createInvoiceForRoom(auth.organizationId, p201.id, "2026-11", 0)
@@ -284,7 +310,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun twoStepTransfer_rejectRestoresPartialAndApproveSettles() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         val p201 = repo.listRooms(auth.organizationId).first { it.code == "P201" }
         val inv = repo.createInvoiceForRoom(auth.organizationId, p201.id, "2026-09", 0)
 
@@ -309,7 +335,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun meterReading_rejectsNegativeOrDecreasingReadings() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         val p201 = repo.listRooms(auth.organizationId).first { it.code == "P201" }
 
         expectBusinessError {
@@ -326,7 +352,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun checkout_calculatesRefundAndDebtAndRejectsNegativeDamage() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         val p102 = repo.listRooms(auth.organizationId).first { it.code == "P102" }
 
         repo.createInvoiceForRoom(auth.organizationId, p102.id, "2026-12", 0)
@@ -344,7 +370,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun staffPermissionsAndAccountLock_enforced() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val auth = repo.loginOrSeedDemo()
+        val auth = seedTestOrganization(repo)
         repo.createStaff(auth.organizationId, "NV Kho", "0905112233", "secret12", listOf("meter", "room"))
 
         val staffRes = repo.login("0905112233", "secret12")
@@ -385,7 +411,7 @@ class LocalRoomCareRepositoryTest {
     @Test
     fun encryptedBackup_roundTripAndWrongPasswordLeavesTargetUntouched() = runBlocking<Unit> {
         val repo = LocalRoomCareRepository(InMemoryDao())
-        val sourceAuth = repo.loginOrSeedDemo()
+        val sourceAuth = seedTestOrganization(repo)
         val encrypted = repo.exportBackupContent(sourceAuth.organizationId, "nhpTro1234")
         assertTrue(BackupCrypto.isEncryptedBackup(encrypted))
 

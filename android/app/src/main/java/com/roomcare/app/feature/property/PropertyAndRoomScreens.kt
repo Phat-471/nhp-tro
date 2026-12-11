@@ -457,11 +457,16 @@ fun RoomDetailScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var checkoutSummary by remember { mutableStateOf<CheckoutSummary?>(null) }
     var checkoutFeedback by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
 
     fun reloadExtras() {
         scope.launch {
-            members = repo.listRoomMembers(session.organizationId, roomId)
-            serviceConfigs = repo.listRoomServiceConfigs(session.organizationId, roomId)
+            try {
+                members = repo.listRoomMembers(session.organizationId, roomId)
+                serviceConfigs = repo.listRoomServiceConfigs(session.organizationId, roomId)
+            } catch (e: Exception) {
+                actionError = toUserFriendlyError(e, "Không thể tải thông tin phòng.")
+            }
         }
     }
 
@@ -485,8 +490,8 @@ fun RoomDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             NhpCard(modifier = Modifier.fillMaxWidth()) {
@@ -729,6 +734,9 @@ fun RoomDetailScreen(
             if (checkoutFeedback != null) {
                 Text(checkoutFeedback!!, color = RoomCareColors.SuccessText, fontWeight = FontWeight.Medium)
             }
+            if (actionError != null) {
+                Text(actionError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 
@@ -791,14 +799,20 @@ fun RoomDetailScreen(
             confirmButton = {
                 Button(onClick = {
                     scope.launch {
-                        val result = repo.checkoutRoom(session.organizationId, cs.room.id, damage)
-                        checkoutSummary = null
-                        room = repo.getRoom(session.organizationId, cs.room.id)
-                        contract = repo.getLatestContractForRoom(session.organizationId, cs.room.id)
-                        checkoutFeedback = if (result >= 0) {
-                            "Đã trả phòng. Hoàn cọc ${formatVnd(result)}."
-                        } else {
-                            "Đã trả phòng. Đã tất toán thu thêm ${formatVnd(-result)}."
+                        try {
+                            actionError = null
+                            val result = repo.checkoutRoom(session.organizationId, cs.room.id, damage)
+                            checkoutSummary = null
+                            room = repo.getRoom(session.organizationId, cs.room.id)
+                            contract = repo.getLatestContractForRoom(session.organizationId, cs.room.id)
+                            checkoutFeedback = if (result >= 0) {
+                                "Đã trả phòng. Hoàn cọc ${formatVnd(result)}."
+                            } else {
+                                "Đã trả phòng. Đã tất toán thu thêm ${formatVnd(-result)}."
+                            }
+                        } catch (e: Exception) {
+                            checkoutSummary = null
+                            actionError = toUserFriendlyError(e, "Không thể trả phòng. Vui lòng thử lại.")
                         }
                     }
                 }) { Text("Xác nhận trả phòng") }
@@ -815,9 +829,15 @@ fun RoomDetailScreen(
             onDismiss = { showDeleteConfirm = false },
             onConfirm = {
                 scope.launch {
-                    repo.deleteRoom(session.organizationId, room!!.id)
-                    showDeleteConfirm = false
-                    onBack()
+                    try {
+                        actionError = null
+                        repo.deleteRoom(session.organizationId, room!!.id)
+                        showDeleteConfirm = false
+                        onBack()
+                    } catch (e: Exception) {
+                        showDeleteConfirm = false
+                        actionError = toUserFriendlyError(e, "Không thể xóa phòng. Vui lòng thử lại.")
+                    }
                 }
             }
         )
@@ -878,8 +898,8 @@ fun EditRoomScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlinedTextField(
@@ -1117,7 +1137,7 @@ fun ContractDetailScreen(
 
             if (tabIndex == 0) {
                 Column(
-                    modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedTextField(

@@ -38,7 +38,8 @@ data class AuthResponse(
     @SerializedName("organization_id") val organizationId: String,
     val role: String,
     @SerializedName("full_name") val fullName: String,
-    val phone: String
+    val phone: String,
+    val permissions: List<String>? = emptyList()
 )
 
 data class MeResponse(
@@ -237,6 +238,75 @@ data class UpdateMaintenanceStatusRequest(
     val status: String
 )
 
+data class TenantDto(
+    val id: String,
+    @SerializedName("full_name") val fullName: String,
+    val phone: String,
+    @SerializedName("id_number") val idNumber: String = "",
+    val notes: String = ""
+)
+
+data class TenantListResponse(
+    val items: List<TenantDto> = emptyList()
+)
+
+data class CreateTenantRequest(
+    @SerializedName("full_name") val fullName: String,
+    val phone: String,
+    @SerializedName("id_number") val idNumber: String = "",
+    val notes: String = ""
+)
+
+data class CreateContractRequest(
+    @SerializedName("room_id") val roomId: String,
+    @SerializedName("tenant_id") val tenantId: String,
+    @SerializedName("monthly_rent") val monthlyRent: Long,
+    @SerializedName("deposit_amount") val depositAmount: Long,
+    @SerializedName("start_date") val startDate: String,
+    @SerializedName("end_date") val endDate: String? = null
+)
+
+data class ContractDto(
+    val id: String,
+    @SerializedName("room_id") val roomId: String,
+    @SerializedName("tenant_id") val tenantId: String,
+    @SerializedName("monthly_rent") val monthlyRent: Long,
+    @SerializedName("deposit_amount") val depositAmount: Long,
+    @SerializedName("start_date") val startDate: String,
+    @SerializedName("end_date") val endDate: String? = null,
+    val status: String
+)
+
+data class RoomMemberDto(
+    val id: String,
+    @SerializedName("room_id") val roomId: String,
+    @SerializedName("full_name") val fullName: String,
+    val phone: String = "",
+    @SerializedName("id_number") val idNumber: String = ""
+)
+
+data class RoomMemberListResponse(
+    val items: List<RoomMemberDto> = emptyList()
+)
+
+data class CreateRoomMemberRequest(
+    @SerializedName("full_name") val fullName: String,
+    val phone: String = "",
+    @SerializedName("id_number") val idNumber: String = ""
+)
+
+data class CheckoutRoomRequest(
+    @SerializedName("extra_damage_fee") val extraDamageFee: Long
+)
+
+data class CheckoutRoomResponse(
+    @SerializedName("room_id") val roomId: String,
+    @SerializedName("deposit_held") val depositHeld: Long,
+    @SerializedName("unpaid_debt") val unpaidDebt: Long,
+    @SerializedName("extra_damage_fee") val extraDamageFee: Long,
+    @SerializedName("net_refund") val netRefund: Long
+)
+
 data class AppVersionResponse(
     @SerializedName("update_available") val updateAvailable: Boolean = false,
     @SerializedName("latest_version_code") val latestVersionCode: Int = 0,
@@ -258,14 +328,42 @@ data class TelemetryRequest(
     val detail: String = ""
 )
 
+data class BootstrapContractDto(
+    val id: String,
+    @SerializedName("room_id") val roomId: String,
+    @SerializedName("tenant_id") val tenantId: String = "",
+    @SerializedName("tenant_name") val tenantName: String = "",
+    @SerializedName("tenant_phone") val tenantPhone: String = "",
+    @SerializedName("tenant_id_number") val tenantIdNumber: String = "",
+    @SerializedName("monthly_rent") val monthlyRent: Long = 0L,
+    @SerializedName("deposit_amount") val depositAmount: Long = 0L,
+    @SerializedName("start_date") val startDate: String = "",
+    @SerializedName("end_date") val endDate: String = "",
+    val status: String = "active"
+)
+
+data class BootstrapMeterReadingDto(
+    val id: String,
+    @SerializedName("room_id") val roomId: String,
+    @SerializedName("billing_period") val billingPeriod: String,
+    @SerializedName("electricity_old") val electricityOld: Int,
+    @SerializedName("electricity_new") val electricityNew: Int,
+    @SerializedName("water_old") val waterOld: Int,
+    @SerializedName("water_new") val waterNew: Int
+)
+
 data class SyncBootstrapResponse(
     val settings: OrgSettingsDto? = null,
-    val properties: List<PropertyDto> = emptyList(),
-    val rooms: List<RoomDto> = emptyList(),
-    val services: List<ServiceDto> = emptyList(),
-    val invoices: List<InvoiceDto> = emptyList(),
-    val expenses: List<ExpenseDto> = emptyList(),
-    @SerializedName("maintenance_requests") val maintenanceRequests: List<MaintenanceDto> = emptyList()
+    val properties: List<PropertyDto>? = emptyList(),
+    val rooms: List<RoomDto>? = emptyList(),
+    val contracts: List<BootstrapContractDto>? = emptyList(),
+    @SerializedName("room_members") val roomMembers: List<RoomMemberDto>? = emptyList(),
+    val staff: List<StaffDto>? = emptyList(),
+    val services: List<ServiceDto>? = emptyList(),
+    @SerializedName("meter_readings") val meterReadings: List<BootstrapMeterReadingDto>? = emptyList(),
+    val invoices: List<InvoiceDto>? = emptyList(),
+    val expenses: List<ExpenseDto>? = emptyList(),
+    @SerializedName("maintenance_requests") val maintenanceRequests: List<MaintenanceDto>? = emptyList()
 )
 
 data class ApiErrorDetail(
@@ -371,6 +469,27 @@ interface RoomCareApi {
 
     @DELETE("api/v1/rooms/{id}")
     suspend fun deleteRoom(@Path("id") roomId: String): Map<String, String>
+
+    @GET("api/v1/rooms/{id}/members")
+    suspend fun listRoomMembers(@Path("id") roomId: String): RoomMemberListResponse
+
+    @POST("api/v1/rooms/{id}/members")
+    suspend fun addRoomMember(@Path("id") roomId: String, @Body request: CreateRoomMemberRequest): RoomMemberDto
+
+    @DELETE("api/v1/rooms/{id}/members/{memberId}")
+    suspend fun deleteRoomMember(@Path("id") roomId: String, @Path("memberId") memberId: String): Map<String, String>
+
+    @POST("api/v1/rooms/{id}/checkout")
+    suspend fun checkoutRoom(@Path("id") roomId: String, @Body request: CheckoutRoomRequest): CheckoutRoomResponse
+
+    @GET("api/v1/tenants")
+    suspend fun listTenants(): TenantListResponse
+
+    @POST("api/v1/tenants")
+    suspend fun createTenant(@Body request: CreateTenantRequest): TenantDto
+
+    @POST("api/v1/contracts")
+    suspend fun createContract(@Body request: CreateContractRequest): ContractDto
 
     @GET("api/v1/services")
     suspend fun listServices(): ServiceListResponse

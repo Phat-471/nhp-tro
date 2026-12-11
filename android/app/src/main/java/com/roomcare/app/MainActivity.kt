@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.room.withTransaction
 import com.roomcare.app.core.local.LocalRoomCareRepository
@@ -117,6 +119,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         val sessionStore = SessionStore(applicationContext)
         val db = RoomCareDatabase.getInstance(applicationContext)
         val currentSessionRef = AtomicReference(UserSession())
@@ -127,6 +130,7 @@ class MainActivity : FragmentActivity() {
             sessionProvider = { currentSessionRef.get() },
             enableRemoteNetwork = true,
             enforceRemoteCriticalOps = BuildConfig.REQUIRE_REMOTE_SYNC,
+            enforceHttps = BuildConfig.ENFORCE_HTTPS,
             onSessionUnauthorized = { appScope.launch { sessionStore.clear() } },
             onOutboxEnqueued = { SyncOutboxWorker.enqueueWhenOnline(applicationContext) }
         )
@@ -161,7 +165,15 @@ class MainActivity : FragmentActivity() {
                 }
 
                 LaunchedEffect(session.organizationId, session.isLoggedIn, session.accessToken, session.biometricEnabled) {
-                    if (session.isLoggedIn && !repo.isOrganizationExists(session.organizationId)) {
+                    if (session.isLoggedIn && BuildConfig.REQUIRE_REMOTE_SYNC && !session.isRemoteSession) {
+                        sessionStore.clear()
+                        backStack.clear()
+                        backStack.add(AppRoute.Home)
+                        wasLoggedIn = false
+                        isUnlocked = false
+                        return@LaunchedEffect
+                    }
+                    if (session.isLoggedIn && !session.isRemoteSession && !repo.isOrganizationExists(session.organizationId)) {
                         sessionStore.clear()
                         backStack.clear()
                         backStack.add(AppRoute.Home)
@@ -170,6 +182,7 @@ class MainActivity : FragmentActivity() {
                         return@LaunchedEffect
                     }
                     if (session.isLoggedIn && session.isRemoteSession) {
+                        runCatching { repo.syncNow() }
                         SyncOutboxWorker.enqueueWhenOnline(applicationContext)
                     }
                     val justSignedIn = !wasLoggedIn && session.isLoggedIn
@@ -321,7 +334,9 @@ class MainActivity : FragmentActivity() {
                             transitionSpec = {
                                 fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
                             },
-                            modifier = Modifier.padding(innerPadding),
+                            modifier = Modifier
+                                .padding(innerPadding)
+                                .consumeWindowInsets(innerPadding),
                             label = "main_nav_transition"
                         ) { targetRoute ->
                             when (targetRoute) {

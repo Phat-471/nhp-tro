@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Group
@@ -61,7 +60,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,12 +99,7 @@ import com.roomcare.app.core.ui.formatVnd
 import com.roomcare.app.core.ui.toUserFriendlyError
 import com.roomcare.app.core.worker.BillingReminderWorker
 import com.roomcare.app.ui.theme.RoomCareColors
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.util.concurrent.TimeUnit
 
 private enum class SettingsSubPage {
     MENU, BILLING_UTILITIES, SERVICES, BANK_QR, BACKUP_RESTORE, SECURITY_SYNC, ABOUT
@@ -160,7 +153,6 @@ fun SettingsScreen(
                 onBack = { subPage = SettingsSubPage.MENU }
             )
             SettingsSubPage.SECURITY_SYNC -> SecurityAndSyncPage(
-                repo = repo,
                 sessionStore = sessionStore,
                 session = session,
                 onBack = { subPage = SettingsSubPage.MENU }
@@ -180,7 +172,7 @@ fun SettingsScreen(
                 ) {
                     NhpCard(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("NHP Trọ — Phiên bản ${BuildConfig.VERSION_NAME} (mã ${BuildConfig.VERSION_CODE})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                            Text("NHP Trọ — Phiên bản ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                             Text("Ứng dụng quản lý nhà trọ thuộc hệ sinh thái NHP.", color = RoomCareColors.TextSecondary)
                             Text("Đơn giản · Hiệu quả · Tin cậy", color = RoomCareColors.PrimaryBlue, fontWeight = FontWeight.SemiBold)
                             Spacer(modifier = Modifier.height(6.dp))
@@ -250,8 +242,8 @@ private fun SettingsMenuPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             NhpCard(modifier = Modifier.fillMaxWidth()) {
@@ -337,7 +329,7 @@ private fun SettingsMenuPage(
                         icon = Icons.Filled.Fingerprint,
                         iconTint = RoomCareColors.PrimaryBlue,
                         iconBg = RoomCareColors.PrimarySoft,
-                        label = "Bảo mật sinh trắc học & Máy chủ",
+                        label = "Bảo mật sinh trắc học",
                         onClick = onOpenSecuritySync
                     )
                     HorizontalDivider(color = RoomCareColors.BorderLight)
@@ -425,9 +417,8 @@ private fun BackupRestorePage(
     ) { granted ->
         if (granted) {
             BillingReminderWorker.scheduleDaily(context)
-            BillingReminderWorker.triggerTestNow(context)
             isError = false
-            message = "Đã bật nhắc lịch hàng ngày và gửi thông báo thử!"
+            message = "Đã bật nhắc lịch hàng ngày!"
         } else {
             isError = true
             message = "Chưa được cấp quyền Thông báo trên Android"
@@ -493,15 +484,15 @@ private fun BackupRestorePage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             NhpCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Bảo vệ sổ sách nhà trọ", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Xuất toàn bộ phòng, thành viên, hợp đồng, chỉ số và hóa đơn ra file .json được mã hóa AES-256-GCM để bảo vệ CCCD và hợp đồng.",
+                        "Xuất toàn bộ phòng, thành viên, hợp đồng, chỉ số và hóa đơn ra file sao lưu có mã hóa để bảo vệ CCCD và hợp đồng.",
                         style = MaterialTheme.typography.bodySmall,
                         color = RoomCareColors.TextSecondary
                     )
@@ -526,7 +517,7 @@ private fun BackupRestorePage(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Xuất file sao lưu có mã hóa (.json)")
+                        Text("Xuất file sao lưu có mã hóa")
                     }
                     OutlinedButton(
                         onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -551,15 +542,14 @@ private fun BackupRestorePage(
                                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
                                 BillingReminderWorker.scheduleDaily(context)
-                                BillingReminderWorker.triggerTestNow(context)
                                 isError = false
-                                message = "Đã bật nhắc lịch hàng ngày và gửi thông báo thử!"
+                                message = "Đã bật nhắc lịch hàng ngày!"
                             }
                         },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Bật nhắc lịch & Gửi thông báo thử")
+                        Text("Bật nhắc lịch hàng ngày")
                     }
                 }
             }
@@ -638,38 +628,24 @@ private fun BackupRestorePage(
 
 @Composable
 private fun SecurityAndSyncPage(
-    repo: LocalRoomCareRepository,
     sessionStore: SessionStore,
     session: UserSession,
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as? FragmentActivity
-    val visibleInitialUrl = remember(session.serverUrl) {
-        if (BuildConfig.ENFORCE_HTTPS && !session.serverUrl.startsWith("https://")) "" else session.serverUrl
-    }
-    var serverUrl by remember(visibleInitialUrl) { mutableStateOf(visibleInitialUrl) }
-    var pendingCount by remember { mutableIntStateOf(0) }
     var biometricMsg by remember { mutableStateOf<String?>(null) }
-    var serverStatus by remember { mutableStateOf<String?>(null) }
-    var isSyncSuccess by remember { mutableStateOf(false) }
-    var isTesting by remember { mutableStateOf(false) }
-    var isSyncing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(session.organizationId) {
-        pendingCount = repo.pendingSyncCount(session.organizationId)
-    }
 
     Scaffold(
         containerColor = RoomCareColors.Background,
-        topBar = { NavyTopBar(title = "Bảo mật & Máy chủ", onBack = onBack) }
+        topBar = { NavyTopBar(title = "Bảo mật sinh trắc học", onBack = onBack) }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             NhpCard(modifier = Modifier.fillMaxWidth()) {
@@ -739,107 +715,7 @@ private fun SecurityAndSyncPage(
                     }
                 }
             }
-
-            NhpCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CloudSync, contentDescription = null, tint = RoomCareColors.PrimaryBlue)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kết nối Máy chủ Backend Go", fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        if (BuildConfig.ENFORCE_HTTPS) {
-                            "Chế độ phát hành: bắt buộc HTTPS và xác thực giao dịch qua máy chủ. Hàng đợi chờ đồng bộ: $pendingCount mục."
-                        } else {
-                            "Hỗ trợ chạy offline SQLite và đồng bộ hai chiều với Go API. Hàng đợi chờ đồng bộ: $pendingCount mục."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = RoomCareColors.TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = serverUrl,
-                        onValueChange = { serverUrl = it },
-                        label = { Text(if (BuildConfig.ENFORCE_HTTPS) "Địa chỉ API Server (HTTPS)" else "Địa chỉ API Server") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        enabled = !isTesting && !isSyncing,
-                        onClick = {
-                            isSyncing = true
-                            serverStatus = null
-                            scope.launch {
-                                try {
-                                    if (serverUrl.isNotBlank()) {
-                                        sessionStore.setServerUrl(serverUrl)
-                                    }
-                                    val report = repo.syncNow()
-                                    pendingCount = report.remainingOutbox
-                                    isSyncSuccess = true
-                                    serverStatus = "Đồng bộ xong: đẩy ${report.pushedCount} thay đổi, tải ${report.pulledRooms} phòng & ${report.pulledInvoices} hóa đơn" +
-                                        if (report.conflictsResolved > 0) " (đã xử lý ${report.conflictsResolved} xung đột)" else ""
-                                } catch (e: Exception) {
-                                    isSyncSuccess = false
-                                    serverStatus = toUserFriendlyError(e, "Không thể đồng bộ dữ liệu. Vui lòng thử lại.")
-                                    pendingCount = repo.pendingSyncCount(session.organizationId)
-                                } finally {
-                                    isSyncing = false
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (isSyncing) "Đang đồng bộ dữ liệu..." else "Đồng bộ dữ liệu ngay")
-                    }
-                    OutlinedButton(
-                        enabled = !isTesting && !isSyncing,
-                        onClick = {
-                            isTesting = true
-                            serverStatus = null
-                            scope.launch {
-                                try {
-                                    sessionStore.setServerUrl(serverUrl)
-                                    val normalized = if (serverUrl.trim().endsWith("/")) serverUrl.trim() else "${serverUrl.trim()}/"
-                                    val msg = checkHealthz(normalized)
-                                    isSyncSuccess = msg.startsWith("Kết nối thành công")
-                                    serverStatus = msg
-                                } catch (e: Exception) {
-                                    isSyncSuccess = false
-                                    serverStatus = toUserFriendlyError(e, "Địa chỉ máy chủ không hợp lệ.")
-                                } finally {
-                                    isTesting = false
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (isTesting) "Đang kiểm tra..." else "Lưu & Kiểm tra kết nối (/healthz)")
-                    }
-                    if (serverStatus != null) {
-                        Text(
-                            text = serverStatus!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isSyncSuccess) RoomCareColors.SuccessText else RoomCareColors.WarningText
-                        )
-                    }
-                }
-            }
         }
-    }
-}
-
-private suspend fun checkHealthz(baseUrl: String): String = withContext(Dispatchers.IO) {
-    return@withContext try {
-        val client = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).build()
-        val req = Request.Builder().url("${baseUrl}healthz").get().build()
-        client.newCall(req).execute().use { resp ->
-            if (resp.isSuccessful) "Kết nối thành công (HTTP ${resp.code})"
-            else "Server phản hồi mã lỗi HTTP ${resp.code}"
-        }
-    } catch (e: Exception) {
-        toUserFriendlyError(e, "Chưa kết nối được Server. Vui lòng kiểm tra địa chỉ URL hoặc mạng.")
     }
 }
 
@@ -1022,8 +898,8 @@ private fun SettingsDetailConfigPage(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!isBankOnly) {

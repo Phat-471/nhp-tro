@@ -11,7 +11,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -39,9 +38,8 @@ class BillingReminderWorker(
         val unpaidCount = invoices.count { it.status != "paid" }
         val today = LocalDate.now().dayOfMonth
         val isBillingDay = today == org.billingDay
-        val forceDemo = inputData.getBoolean(KEY_FORCE_NOTIFY, false)
 
-        if (!forceDemo && !isBillingDay && unpaidCount == 0) {
+        if (!isBillingDay && unpaidCount == 0) {
             return Result.success()
         }
 
@@ -93,7 +91,6 @@ class BillingReminderWorker(
     companion object {
         private const val CHANNEL_ID = "nhp_tro_reminders"
         private const val WORK_NAME = "nhp_tro_daily_reminder"
-        private const val KEY_FORCE_NOTIFY = "force_notify"
         private const val NOTIFICATION_ID = 1001
 
         fun scheduleDaily(context: Context) {
@@ -107,14 +104,6 @@ class BillingReminderWorker(
 
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-        }
-
-        fun triggerTestNow(context: Context) {
-            val data = androidx.work.workDataOf(KEY_FORCE_NOTIFY to true)
-            val req = OneTimeWorkRequestBuilder<BillingReminderWorker>()
-                .setInputData(data)
-                .build()
-            WorkManager.getInstance(context).enqueue(req)
         }
     }
 }

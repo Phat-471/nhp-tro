@@ -21,8 +21,17 @@ import com.roomcare.app.core.network.ApiClient
 import com.roomcare.app.core.network.ApiErrorParser
 import com.roomcare.app.core.network.ApiHttpException
 import com.roomcare.app.core.network.AuthResponse
+import com.roomcare.app.core.network.CheckoutRoomRequest
+import com.roomcare.app.core.network.CreateContractRequest
+import com.roomcare.app.core.network.CreateExpenseRequest
 import com.roomcare.app.core.network.CreateInvoiceRequest
+import com.roomcare.app.core.network.CreateMaintenanceRequest
+import com.roomcare.app.core.network.CreatePropertyRequest
+import com.roomcare.app.core.network.CreateRoomMemberRequest
+import com.roomcare.app.core.network.CreateRoomRequest
 import com.roomcare.app.core.network.CreateServiceRequest
+import com.roomcare.app.core.network.CreateStaffRequest
+import com.roomcare.app.core.network.CreateTenantRequest
 import com.roomcare.app.core.network.LoginRequest
 import com.roomcare.app.core.network.MeterReadingRequest
 import com.roomcare.app.core.network.OrgSettingsDto
@@ -36,11 +45,15 @@ import com.roomcare.app.core.network.RegisterOwnerRequest
 import com.roomcare.app.core.network.RoomCareApi
 import com.roomcare.app.core.network.RoomSyncEngine
 import com.roomcare.app.core.network.SyncReport
+import com.roomcare.app.core.network.UpdateMaintenanceStatusRequest
+import com.roomcare.app.core.network.UpdateRoomRequest
+import com.roomcare.app.core.network.UpdateStaffPermissionsRequest
 import com.roomcare.app.core.ui.BusinessException
 import com.roomcare.app.core.ui.VietQrGenerator
 import com.roomcare.app.core.ui.formatVnd
 import java.io.IOException
 import java.security.MessageDigest
+import java.time.LocalDate
 import java.util.UUID
 
 data class DashboardSummary(
@@ -136,6 +149,7 @@ class LocalRoomCareRepository(
     private val sessionProvider: () -> UserSession = { UserSession(serverUrl = "") },
     private val enableRemoteNetwork: Boolean = false,
     private val enforceRemoteCriticalOps: Boolean = false,
+    private val enforceHttps: Boolean = enforceRemoteCriticalOps,
     private val onSessionUnauthorized: () -> Unit = {},
     private val onOutboxEnqueued: () -> Unit = {},
     private val apiFactory: (String, () -> String, () -> Unit) -> RoomCareApi = { url, tokenProvider, onUnauthorized ->
@@ -152,7 +166,7 @@ class LocalRoomCareRepository(
             orgId = session.organizationId,
             serverUrl = session.serverUrl,
             accessToken = session.accessToken,
-            enforceHttps = enforceRemoteCriticalOps,
+            enforceHttps = enforceHttps,
             onUnauthorized = onSessionUnauthorized
         )
     }
@@ -162,7 +176,7 @@ class LocalRoomCareRepository(
         if (cleanUrl.isBlank()) {
             throw BusinessException("Chưa cấu hình địa chỉ máy chủ API.")
         }
-        if (enforceRemoteCriticalOps && !ApiClient.isHttpsUrl(cleanUrl)) {
+        if (enforceHttps && !ApiClient.isHttpsUrl(cleanUrl)) {
             throw BusinessException("Bản phát hành yêu cầu địa chỉ máy chủ HTTPS.")
         }
         return apiFactory(cleanUrl, { token }, onSessionUnauthorized)
@@ -171,12 +185,28 @@ class LocalRoomCareRepository(
     private fun resolveRemoteCriticalSession(): UserSession? {
         val session = sessionProvider()
         if (enforceRemoteCriticalOps) {
-            if (!enableRemoteNetwork || !session.isRemoteSession || !ApiClient.isHttpsUrl(session.serverUrl)) {
-                throw BusinessException("Bản phát hành yêu cầu đăng nhập qua máy chủ HTTPS trước khi tạo hóa đơn hoặc thanh toán.")
+            if (!enableRemoteNetwork || !session.isRemoteSession || (enforceHttps && !ApiClient.isHttpsUrl(session.serverUrl))) {
+                val msg = if (enforceHttps) {
+                    "Bản phát hành yêu cầu đăng nhập qua máy chủ HTTPS trước khi tạo hóa đơn hoặc thanh toán."
+                } else {
+                    "Yêu cầu đăng nhập qua máy chủ trước khi tạo hóa đơn hoặc thanh toán."
+                }
+                throw BusinessException(msg)
             }
             return session
         }
         return if (enableRemoteNetwork && session.isRemoteSession && session.serverUrl.isNotBlank()) session else null
+    }
+
+    private fun activeRemoteSession(): UserSession? {
+        val session = sessionProvider()
+        if (!enableRemoteNetwork || !session.isRemoteSession || session.serverUrl.isBlank()) {
+            return null
+        }
+        if (enforceHttps && !ApiClient.isHttpsUrl(session.serverUrl)) {
+            return null
+        }
+        return session
     }
 
     private suspend fun enqueueOutboxIfRemote(
@@ -192,11 +222,19 @@ class LocalRoomCareRepository(
         }
     }
 
-    private suspend fun persistRemoteAuthLocalCopy(auth: AuthResponse, phone: String, password: String) {
+    private suspend fun persistRemoteAuthLocalCopy(
+        auth: AuthResponse,
+        phone: String,
+        password: String,
+        permissionsOverride: String = ""
+    ) {
         if (dao.getOrganization(auth.organizationId) == null) {
             dao.insertOrganization(OrganizationEntity(id = auth.organizationId, name = auth.fullName))
         }
         val existingUser = dao.findUserByPhone(phone)
+        val resolvedPermissions = permissionsOverride.ifBlank {
+            auth.permissions.orEmpty().joinToString(",").ifBlank { existingUser?.permissions.orEmpty() }
+        }
         val userEntity = UserEntity(
             id = auth.userId,
             organizationId = auth.organizationId,
@@ -204,7 +242,7 @@ class LocalRoomCareRepository(
             passwordHash = hashPassword(password),
             fullName = auth.fullName,
             role = auth.role,
-            permissions = existingUser?.permissions.orEmpty(),
+            permissions = resolvedPermissions,
             isActive = true
         )
         if (existingUser == null) {
@@ -238,11 +276,15 @@ class LocalRoomCareRepository(
                 )
                 persistRemoteAuthLocalCopy(auth, cleanPhone, password)
                 runCatching {
+                    val authedApi = createApiForUrl(session.serverUrl, auth.accessToken)
+                    if (authedApi.listProperties().items.isEmpty()) {
+                        authedApi.createProperty(CreatePropertyRequest(cleanOrg, "Chưa cập nhật địa chỉ"))
+                    }
                     syncEngine.syncAll(
                         orgId = auth.organizationId,
                         serverUrl = session.serverUrl,
                         accessToken = auth.accessToken,
-                        enforceHttps = enforceRemoteCriticalOps,
+                        enforceHttps = enforceHttps,
                         onUnauthorized = onSessionUnauthorized
                     )
                 }
@@ -315,20 +357,23 @@ class LocalRoomCareRepository(
             try {
                 val api = createApiForUrl(session.serverUrl)
                 val auth = api.login(LoginRequest(phone = cleanPhone, password = password))
-                persistRemoteAuthLocalCopy(auth, cleanPhone, password)
-                var permissions = ""
-                if (auth.role == "staff") {
-                    val authedApi = createApiForUrl(session.serverUrl, auth.accessToken)
-                    permissions = runCatching {
-                        authedApi.listStaff().items.firstOrNull { it.userId == auth.userId }?.permissions?.joinToString(",").orEmpty()
-                    }.getOrDefault("")
-                }
+                val permissions = auth.permissions.orEmpty().ifEmpty {
+                    if (auth.role == "staff") {
+                        val authedApi = createApiForUrl(session.serverUrl, auth.accessToken)
+                        runCatching {
+                            authedApi.listStaff().items.firstOrNull { it.userId == auth.userId }?.permissions.orEmpty()
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                }.joinToString(",")
+                persistRemoteAuthLocalCopy(auth, cleanPhone, password, permissions)
                 runCatching {
                     syncEngine.syncAll(
                         orgId = auth.organizationId,
                         serverUrl = session.serverUrl,
                         accessToken = auth.accessToken,
-                        enforceHttps = enforceRemoteCriticalOps,
+                        enforceHttps = enforceHttps,
                         onUnauthorized = onSessionUnauthorized
                     )
                 }
@@ -365,6 +410,35 @@ class LocalRoomCareRepository(
     }
 
     suspend fun listStaff(orgId: String): List<UserEntity> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val remoteItems = createApiForUrl(remote.serverUrl, remote.accessToken).listStaff().items
+                val existing = dao.listStaff(orgId).associateBy { it.id }
+                val remoteIds = remoteItems.map { it.userId }.toSet()
+                for (s in remoteItems) {
+                    val prev = existing[s.userId]
+                    val entity = UserEntity(
+                        id = s.userId,
+                        organizationId = orgId,
+                        phone = s.phone,
+                        passwordHash = prev?.passwordHash.orEmpty(),
+                        fullName = s.fullName,
+                        role = "staff",
+                        permissions = s.permissions.joinToString(","),
+                        isActive = s.isActive
+                    )
+                    if (prev == null) dao.insertUser(entity) else dao.updateUser(entity)
+                }
+                for ((id, _) in existing) {
+                    if (id !in remoteIds) dao.deleteStaff(orgId, id)
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải danh sách nhân viên.")
+                }
+            }
+        }
         return dao.listStaff(orgId)
     }
 
@@ -379,6 +453,37 @@ class LocalRoomCareRepository(
         val cleanPhone = phone.trim()
         if (cleanName.isEmpty() || cleanPhone.isEmpty() || password.length < 6) {
             throw BusinessException("Cần nhập họ tên, SĐT và mật khẩu tối thiểu 6 ký tự")
+        }
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            val dto = try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).createStaff(
+                    CreateStaffRequest(
+                        fullName = cleanName,
+                        phone = cleanPhone,
+                        password = password,
+                        permissions = permissions
+                    )
+                )
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể tạo tài khoản nhân viên.")
+            }
+            val entity = UserEntity(
+                id = dto.userId,
+                organizationId = orgId,
+                phone = dto.phone.ifBlank { cleanPhone },
+                passwordHash = hashPassword(password),
+                fullName = dto.fullName.ifBlank { cleanName },
+                role = "staff",
+                permissions = dto.permissions.joinToString(","),
+                isActive = dto.isActive
+            )
+            if (dao.findUserByPhone(entity.phone) == null) {
+                dao.insertUser(entity)
+            } else {
+                dao.updateUser(entity)
+            }
+            return
         }
         if (dao.findUserByPhone(cleanPhone) != null) {
             throw BusinessException("Số điện thoại đã tồn tại")
@@ -403,21 +508,46 @@ class LocalRoomCareRepository(
         permissions: List<String>,
         isActive: Boolean
     ) {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).updateStaffPermissions(
+                    staffId = staffId,
+                    request = UpdateStaffPermissionsRequest(permissions = permissions, isActive = isActive)
+                )
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể cập nhật quyền nhân viên.")
+            }
+        }
         val staff = dao.listStaff(orgId).firstOrNull { it.id == staffId }
-            ?: throw BusinessException("Không tìm thấy nhân viên")
-        dao.updateUser(
-            staff.copy(
-                permissions = permissions.joinToString(","),
-                isActive = isActive
+        if (staff != null) {
+            dao.updateUser(
+                staff.copy(
+                    permissions = permissions.joinToString(","),
+                    isActive = isActive
+                )
             )
-        )
+        } else if (remote == null) {
+            throw BusinessException("Không tìm thấy nhân viên")
+        }
     }
 
     suspend fun deleteStaff(orgId: String, staffId: String) {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).deleteStaff(staffId)
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể xóa nhân viên.")
+            }
+        }
         dao.deleteStaff(orgId, staffId)
     }
 
     suspend fun getDashboardSummary(orgId: String): DashboardSummary {
+        if (activeRemoteSession() != null) {
+            runCatching { syncNow() }
+        }
         val rooms = dao.listRooms(orgId, "")
         val invoices = dao.listInvoices(orgId)
         val notifications = dao.listNotifications(orgId, "").take(4)
@@ -438,6 +568,20 @@ class LocalRoomCareRepository(
     }
 
     suspend fun listProperties(orgId: String): List<PropertyItem> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val api = createApiForUrl(remote.serverUrl, remote.accessToken)
+                val remoteProps = api.listProperties().items
+                remoteProps.forEach { p ->
+                    dao.upsertProperty(PropertyEntity(id = p.id, organizationId = orgId, name = p.name, address = p.address))
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải danh sách khu trọ.")
+                }
+            }
+        }
         val props = dao.listProperties(orgId)
         val allRooms = dao.listRooms(orgId, "")
         return props.map { p ->
@@ -455,8 +599,30 @@ class LocalRoomCareRepository(
     suspend fun createProperty(orgId: String, name: String, address: String, buildingCount: Int = 1) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) throw BusinessException("Tên khu trọ không được để trống")
-        val propId = UUID.randomUUID().toString()
         val cleanAddress = address.trim().ifBlank { "Chưa cập nhật địa chỉ" }
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val dto = createApiForUrl(remote.serverUrl, remote.accessToken).createProperty(
+                    CreatePropertyRequest(name = cleanName, address = cleanAddress)
+                )
+                dao.upsertProperty(
+                    PropertyEntity(
+                        id = dto.id,
+                        organizationId = orgId,
+                        name = dto.name,
+                        address = dto.address,
+                        buildingCount = buildingCount.coerceAtLeast(1)
+                    )
+                )
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tạo khu trọ.")
+                }
+            }
+        }
+        val propId = UUID.randomUUID().toString()
         dao.insertProperty(
             PropertyEntity(
                 id = propId,
@@ -475,6 +641,21 @@ class LocalRoomCareRepository(
         val existing = dao.listProperties(orgId).firstOrNull { it.id == propertyId }
             ?: throw BusinessException("Không tìm thấy khu trọ")
         val cleanAddress = address.trim().ifBlank { "Chưa cập nhật địa chỉ" }
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val dto = createApiForUrl(remote.serverUrl, remote.accessToken).updateProperty(
+                    propertyId = propertyId,
+                    request = CreatePropertyRequest(name = cleanName, address = cleanAddress)
+                )
+                dao.updateProperty(existing.copy(name = dto.name, address = dto.address))
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể cập nhật khu trọ.")
+                }
+            }
+        }
         dao.updateProperty(
             existing.copy(
                 name = cleanName,
@@ -489,6 +670,18 @@ class LocalRoomCareRepository(
         if (assigned.isNotEmpty()) {
             throw BusinessException("Khu trọ vẫn còn ${assigned.size} phòng, hãy chuyển hoặc xóa phòng trước")
         }
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).deleteProperty(propertyId)
+                dao.deleteProperty(orgId, propertyId)
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể xóa khu trọ.")
+                }
+            }
+        }
         dao.deleteProperty(orgId, propertyId)
         enqueueOutboxIfRemote(orgId, "property", "delete", OutboxPropertyPayload(propertyId, "", ""))
     }
@@ -499,6 +692,30 @@ class LocalRoomCareRepository(
     }
 
     suspend fun getSettings(orgId: String): OrgSettingsDto {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val s = createApiForUrl(remote.serverUrl, remote.accessToken).getSettings()
+                dao.upsertOrganization(
+                    OrganizationEntity(
+                        id = orgId,
+                        name = s.name,
+                        billingDay = s.billingDay,
+                        electricityUnitPrice = s.electricityUnitPrice,
+                        waterBillingMode = s.waterBillingMode,
+                        waterUnitPrice = s.waterUnitPrice,
+                        bankBin = s.bankBin,
+                        bankAccountNo = s.bankAccountNo,
+                        bankAccountName = s.bankAccountName
+                    )
+                )
+                return s.copy(organizationId = orgId)
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải cài đặt.")
+                }
+            }
+        }
         val org = dao.getOrganization(orgId)
             ?: throw BusinessException("Không tìm thấy thông tin tổ chức")
         return OrgSettingsDto(
@@ -515,6 +732,30 @@ class LocalRoomCareRepository(
     }
 
     suspend fun updateSettings(orgId: String, req: OrgSettingsDto): OrgSettingsDto {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val saved = createApiForUrl(remote.serverUrl, remote.accessToken).updateSettings(request = req)
+                dao.upsertOrganization(
+                    OrganizationEntity(
+                        id = orgId,
+                        name = saved.name,
+                        billingDay = saved.billingDay,
+                        electricityUnitPrice = saved.electricityUnitPrice,
+                        waterBillingMode = saved.waterBillingMode,
+                        waterUnitPrice = saved.waterUnitPrice,
+                        bankBin = saved.bankBin,
+                        bankAccountNo = saved.bankAccountNo,
+                        bankAccountName = saved.bankAccountName
+                    )
+                )
+                return saved.copy(organizationId = orgId)
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể lưu cài đặt.")
+                }
+            }
+        }
         val updated = OrganizationEntity(
             id = orgId,
             name = req.name,
@@ -536,6 +777,38 @@ class LocalRoomCareRepository(
     }
 
     suspend fun listRooms(orgId: String, statusFilter: String? = null): List<RoomEntity> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val existing = dao.listRooms(orgId, "").associateBy { it.id }
+                val remoteRooms = createApiForUrl(remote.serverUrl, remote.accessToken)
+                    .listRooms(status = statusFilter?.takeIf { it.isNotBlank() }).items
+                remoteRooms.forEach { r ->
+                    val local = existing[r.id]
+                    dao.upsertRoom(
+                        RoomEntity(
+                            id = r.id,
+                            organizationId = orgId,
+                            propertyId = r.propertyId,
+                            floorLabel = local?.floorLabel ?: "Tầng 1",
+                            floorNumber = local?.floorNumber ?: 1,
+                            areaSqm = local?.areaSqm ?: 15,
+                            roomTypeLabel = local?.roomTypeLabel ?: "Phòng đơn",
+                            code = r.code,
+                            basePrice = r.basePrice,
+                            status = r.status,
+                            tenantName = local?.tenantName.orEmpty(),
+                            tenantPhone = local?.tenantPhone.orEmpty(),
+                            notes = r.notes
+                        )
+                    )
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải danh sách phòng.")
+                }
+            }
+        }
         return dao.listRooms(orgId, statusFilter.orEmpty())
     }
 
@@ -545,6 +818,56 @@ class LocalRoomCareRepository(
 
     suspend fun getRoomForTenant(orgId: String, phone: String): RoomEntity? {
         return dao.findRoomByTenantPhone(orgId, phone)
+    }
+
+    private suspend fun createRemoteContractForRoom(
+        api: RoomCareApi,
+        orgId: String,
+        roomId: String,
+        roomCode: String,
+        basePrice: Long,
+        depositAmount: Long,
+        tenantName: String,
+        tenantPhone: String
+    ): ContractEntity {
+        val cleanName = tenantName.ifBlank { "Người thuê P.$roomCode" }
+        val tenantDto = try {
+            api.createTenant(CreateTenantRequest(fullName = cleanName, phone = tenantPhone))
+        } catch (raw: Exception) {
+            val parsed = ApiErrorParser.parse(raw)
+            if (parsed is ApiHttpException && parsed.statusCode == 409) {
+                api.listTenants().items.firstOrNull { it.phone == tenantPhone } ?: throw parsed
+            } else {
+                throw parsed
+            }
+        }
+        val startDate = LocalDate.now().toString()
+        val endDate = LocalDate.now().plusYears(1).toString()
+        val contractDto = api.createContract(
+            CreateContractRequest(
+                roomId = roomId,
+                tenantId = tenantDto.id,
+                monthlyRent = basePrice,
+                depositAmount = depositAmount,
+                startDate = startDate,
+                endDate = endDate
+            )
+        )
+        return ContractEntity(
+            id = contractDto.id,
+            organizationId = orgId,
+            roomId = roomId,
+            roomCode = roomCode,
+            contractCode = "HĐ-$roomCode",
+            tenantName = cleanName,
+            tenantPhone = tenantPhone,
+            monthlyRent = contractDto.monthlyRent,
+            depositAmount = contractDto.depositAmount,
+            startDate = contractDto.startDate,
+            endDate = contractDto.endDate.orEmpty(),
+            notes = "Hợp đồng 12 tháng",
+            status = contractDto.status
+        )
     }
 
     suspend fun createRoom(
@@ -560,15 +883,75 @@ class LocalRoomCareRepository(
         tenantName: String,
         tenantPhone: String
     ) {
-        val roomId = UUID.randomUUID().toString()
         val cleanCode = code.trim()
         val cleanTenant = tenantName.trim()
         val cleanPhone = tenantPhone.trim()
+
+        if (propertyId.isBlank()) {
+            throw BusinessException("Vui lòng tạo khu trọ trước khi thêm phòng")
+        }
+
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val api = createApiForUrl(remote.serverUrl, remote.accessToken)
+                val created = api.createRoom(CreateRoomRequest(propertyId, cleanCode, basePrice, ""))
+                var finalStatus = created.status
+                var contractEntity: ContractEntity? = null
+                if (status == "occupied") {
+                    if (cleanPhone.isNotBlank()) {
+                        contractEntity = createRemoteContractForRoom(
+                            api = api,
+                            orgId = orgId,
+                            roomId = created.id,
+                            roomCode = cleanCode,
+                            basePrice = basePrice,
+                            depositAmount = depositAmount,
+                            tenantName = cleanTenant,
+                            tenantPhone = cleanPhone
+                        )
+                        finalStatus = "occupied"
+                    } else {
+                        api.updateRoom(created.id, UpdateRoomRequest(cleanCode, basePrice, "occupied", ""))
+                        finalStatus = "occupied"
+                    }
+                } else if (status != "vacant") {
+                    api.updateRoom(created.id, UpdateRoomRequest(cleanCode, basePrice, status, ""))
+                    finalStatus = status
+                }
+                dao.upsertRoom(
+                    RoomEntity(
+                        id = created.id,
+                        organizationId = orgId,
+                        propertyId = created.propertyId.ifBlank { propertyId },
+                        floorLabel = "Tầng $floorNumber",
+                        floorNumber = floorNumber,
+                        areaSqm = areaSqm,
+                        roomTypeLabel = roomTypeLabel.ifBlank { "Phòng đơn" },
+                        code = created.code,
+                        basePrice = created.basePrice,
+                        status = finalStatus,
+                        tenantName = cleanTenant,
+                        tenantPhone = cleanPhone,
+                        notes = created.notes
+                    )
+                )
+                if (contractEntity != null) {
+                    dao.upsertContract(contractEntity)
+                }
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tạo phòng.")
+                }
+            }
+        }
 
         if (dao.getOrganization(orgId) == null) {
             throw BusinessException("Phiên tổ chức không còn hợp lệ, vui lòng đăng xuất và đăng nhập lại")
         }
 
+        val roomId = UUID.randomUUID().toString()
         dao.insertRoom(
             RoomEntity(
                 id = roomId,
@@ -598,8 +981,8 @@ class LocalRoomCareRepository(
                     tenantPhone = cleanPhone,
                     monthlyRent = basePrice,
                     depositAmount = depositAmount,
-                    startDate = "01/01/2026",
-                    endDate = "31/12/2026",
+                    startDate = LocalDate.now().toString(),
+                    endDate = LocalDate.now().plusYears(1).toString(),
                     notes = "Hợp đồng 12 tháng",
                     status = "active"
                 )
@@ -610,13 +993,13 @@ class LocalRoomCareRepository(
                         id = UUID.randomUUID().toString(),
                         organizationId = orgId,
                         phone = cleanPhone,
-                    passwordHash = hashPassword(cleanPhone),
-                    fullName = cleanTenant.ifBlank { "Người thuê P.$cleanCode" },
-                    role = "tenant"
+                        passwordHash = hashPassword(cleanPhone),
+                        fullName = cleanTenant.ifBlank { "Người thuê P.$cleanCode" },
+                        role = "tenant"
+                    )
                 )
-            )
+            }
         }
-    }
         enqueueOutboxIfRemote(orgId, "room", "create", OutboxRoomPayload(roomId, propertyId, cleanCode, basePrice, status, ""))
     }
 
@@ -637,6 +1020,39 @@ class LocalRoomCareRepository(
         val cleanTenant = tenantName.trim()
         val cleanPhone = tenantPhone.trim()
 
+        var remoteSynced = false
+        var newContractFromRemote: ContractEntity? = null
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val api = createApiForUrl(remote.serverUrl, remote.accessToken)
+                val hasActiveLocalContract = dao.getLatestContractForRoom(orgId, roomId)?.status == "active"
+                val needsRemoteContract = status == "occupied" &&
+                    !hasActiveLocalContract &&
+                    cleanPhone.isNotBlank()
+                if (needsRemoteContract) {
+                    api.updateRoom(roomId, UpdateRoomRequest(cleanCode, basePrice, "vacant", existing.notes))
+                    newContractFromRemote = createRemoteContractForRoom(
+                        api = api,
+                        orgId = orgId,
+                        roomId = roomId,
+                        roomCode = cleanCode,
+                        basePrice = basePrice,
+                        depositAmount = basePrice,
+                        tenantName = cleanTenant,
+                        tenantPhone = cleanPhone
+                    )
+                } else {
+                    api.updateRoom(roomId, UpdateRoomRequest(cleanCode, basePrice, status, existing.notes))
+                }
+                remoteSynced = true
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể cập nhật phòng.")
+                }
+            }
+        }
+
         dao.updateRoom(
             existing.copy(
                 code = cleanCode,
@@ -650,7 +1066,14 @@ class LocalRoomCareRepository(
                 tenantPhone = cleanPhone
             )
         )
-        enqueueOutboxIfRemote(orgId, "room", "update", OutboxRoomPayload(roomId, existing.propertyId, cleanCode, basePrice, status, existing.notes))
+        if (!remoteSynced) {
+            enqueueOutboxIfRemote(orgId, "room", "update", OutboxRoomPayload(roomId, existing.propertyId, cleanCode, basePrice, status, existing.notes))
+        }
+
+        if (newContractFromRemote != null) {
+            dao.upsertContract(newContractFromRemote)
+            return
+        }
 
         val contract = dao.getLatestContractForRoom(orgId, roomId)
         if (contract != null) {
@@ -675,8 +1098,8 @@ class LocalRoomCareRepository(
                     tenantPhone = cleanPhone,
                     monthlyRent = basePrice,
                     depositAmount = basePrice,
-                    startDate = "01/01/2026",
-                    endDate = "31/12/2026",
+                    startDate = LocalDate.now().toString(),
+                    endDate = LocalDate.now().plusYears(1).toString(),
                     notes = "Hợp đồng 12 tháng",
                     status = "active"
                 )
@@ -708,6 +1131,18 @@ class LocalRoomCareRepository(
     }
 
     suspend fun deleteRoom(orgId: String, roomId: String) {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).deleteRoom(roomId)
+                dao.deleteRoom(orgId, roomId)
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể xóa phòng.")
+                }
+            }
+        }
         dao.deleteRoom(orgId, roomId)
         enqueueOutboxIfRemote(orgId, "room", "delete", OutboxRoomPayload(roomId, "", "", 0, "", ""))
     }
@@ -728,6 +1163,19 @@ class LocalRoomCareRepository(
         if (extraDamageFee < 0) throw BusinessException("Chi phí phát sinh không được âm")
         val summary = previewCheckout(orgId, roomId)
         val room = summary.room
+
+        val remote = activeRemoteSession()
+        val remoteNetRefund = if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken)
+                    .checkoutRoom(roomId, CheckoutRoomRequest(extraDamageFee))
+                    .netRefund
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể tất toán trả phòng trên máy chủ.")
+            }
+        } else {
+            null
+        }
 
         // Settle unpaid invoices as paid upon final checkout reconciliation
         val invoices = dao.listInvoicesByRoom(orgId, roomId)
@@ -752,7 +1200,7 @@ class LocalRoomCareRepository(
             )
         )
 
-        val netRefund = summary.depositHeld - summary.unpaidDebt - extraDamageFee
+        val netRefund = remoteNetRefund ?: (summary.depositHeld - summary.unpaidDebt - extraDamageFee)
         val resultLabel = if (netRefund >= 0) {
             "Hoàn trả cọc ${formatVnd(netRefund)}"
         } else {
@@ -774,6 +1222,32 @@ class LocalRoomCareRepository(
     }
 
     suspend fun getProfitSummary(orgId: String, period: String): ProfitSummary {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val api = createApiForUrl(remote.serverUrl, remote.accessToken)
+                refreshInvoicesFromApi(api, orgId)
+                val remoteExpenses = api.listExpenses(period.ifBlank { null }).items
+                remoteExpenses.forEach { e ->
+                    dao.insertExpense(
+                        ExpenseEntity(
+                            id = e.id,
+                            organizationId = orgId,
+                            title = e.title,
+                            category = e.category,
+                            amount = e.amount,
+                            billingPeriod = e.billingPeriod,
+                            note = e.note,
+                            createdAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải dữ liệu thu chi.")
+                }
+            }
+        }
         val invoices = dao.listInvoices(orgId)
             .filter { period.isBlank() || it.billingPeriod == period }
         val expenses = dao.listExpenses(orgId, period)
@@ -800,6 +1274,32 @@ class LocalRoomCareRepository(
         if (cleanTitle.isEmpty() || amount <= 0) {
             throw BusinessException("Nội dung và số tiền chi phải lớn hơn 0")
         }
+        val cleanNote = note.trim()
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val dto = createApiForUrl(remote.serverUrl, remote.accessToken).createExpense(
+                    CreateExpenseRequest(cleanTitle, category, amount, billingPeriod, cleanNote)
+                )
+                dao.insertExpense(
+                    ExpenseEntity(
+                        id = dto.id,
+                        organizationId = orgId,
+                        title = dto.title,
+                        category = dto.category,
+                        amount = dto.amount,
+                        billingPeriod = dto.billingPeriod,
+                        note = dto.note,
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                )
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể lưu phiếu chi.")
+                }
+            }
+        }
         val expId = UUID.randomUUID().toString()
         dao.insertExpense(
             ExpenseEntity(
@@ -809,57 +1309,28 @@ class LocalRoomCareRepository(
                 category = category,
                 amount = amount,
                 billingPeriod = billingPeriod,
-                note = note.trim(),
+                note = cleanNote,
                 createdAtMillis = System.currentTimeMillis()
             )
         )
-        enqueueOutboxIfRemote(orgId, "expense", "create", OutboxExpensePayload(expId, cleanTitle, category, amount, billingPeriod, note.trim()))
+        enqueueOutboxIfRemote(orgId, "expense", "create", OutboxExpensePayload(expId, cleanTitle, category, amount, billingPeriod, cleanNote))
     }
 
     suspend fun deleteExpense(orgId: String, expenseId: String) {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).deleteExpense(expenseId)
+                dao.deleteExpense(orgId, expenseId)
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể xóa phiếu chi.")
+                }
+            }
+        }
         dao.deleteExpense(orgId, expenseId)
         enqueueOutboxIfRemote(orgId, "expense", "delete", OutboxExpensePayload(id = expenseId))
-    }
-
-    suspend fun loginOrSeedDemo(): AuthResponse {
-        val demoPhone = "0901234567"
-        val existing = dao.findUserByPhone(demoPhone)
-        if (existing != null) {
-            return AuthResponse(
-                accessToken = "local-${existing.id}",
-                userId = existing.id,
-                organizationId = existing.organizationId,
-                role = existing.role,
-                fullName = existing.fullName,
-                phone = existing.phone
-            )
-        }
-
-        val auth = registerOwner(
-            organizationName = "Khu trọ Bình An",
-            fullName = "Anh Tuấn",
-            phone = demoPhone,
-            password = "123456"
-        )
-        val props = dao.listProperties(auth.organizationId)
-        val prop1Id = props.first().id
-
-        createRoom(auth.organizationId, prop1Id, "P101", 1, 15, "Phòng đơn", 4000000, 1000000, "occupied", "Nguyễn Văn Nam", "0987654321")
-        createRoom(auth.organizationId, prop1Id, "P102", 1, 18, "Phòng đơn", 4500000, 2000000, "occupied", "Trần Thị B", "0912345678")
-        createRoom(auth.organizationId, prop1Id, "P103", 1, 20, "Phòng rộng", 3800000, 0, "vacant", "", "")
-        createRoom(auth.organizationId, prop1Id, "P201", 2, 18, "Phòng đơn", 4500000, 2000000, "occupied", "Lê Văn C", "0933445566")
-
-        val rooms = dao.listRooms(auth.organizationId, "")
-        rooms.firstOrNull { it.code == "P101" }?.let { p101 ->
-            recordMeterReading(auth.organizationId, p101.id, "2026-12", 1100, 1200, 40, 50, "Chốt kỳ tháng 12")
-            val inv = createInvoiceForRoom(auth.organizationId, p101.id, "2026-12", 50000)
-            recordPayment(auth.organizationId, inv.id, inv.totalAmount, "bank_transfer")
-        }
-        rooms.firstOrNull { it.code == "P102" }?.let { p102 ->
-            recordMeterReading(auth.organizationId, p102.id, "2026-12", 800, 900, 20, 30, "Chốt kỳ tháng 12")
-            createInvoiceForRoom(auth.organizationId, p102.id, "2026-12", 50000)
-        }
-        return auth
     }
 
     suspend fun getLatestContractForRoom(orgId: String, roomId: String): ContractEntity? {
@@ -885,6 +1356,19 @@ class LocalRoomCareRepository(
         }
         if (electricityOld < 0 || waterOld < 0 || electricityNew < electricityOld || waterNew < waterOld) {
             throw BusinessException("Chỉ số điện/nước không hợp lệ (không được âm và chỉ số mới phải >= chỉ số cũ)")
+        }
+        val req = MeterReadingRequest(roomId, billingPeriod, electricityOld, electricityNew, waterOld, waterNew)
+        var syncedRemotely = false
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).recordMeterReading(request = req)
+                syncedRemotely = true
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể lưu chỉ số điện nước.")
+                }
+            }
         }
         val existing = dao.getMeterReading(orgId, roomId, billingPeriod)
         dao.upsertMeterReading(
@@ -912,15 +1396,34 @@ class LocalRoomCareRepository(
                 createdAtMillis = System.currentTimeMillis()
             )
         )
-        enqueueOutboxIfRemote(
-            orgId,
-            "meter_reading",
-            "upsert",
-            MeterReadingRequest(roomId, billingPeriod, electricityOld, electricityNew, waterOld, waterNew)
-        )
+        if (!syncedRemotely) {
+            enqueueOutboxIfRemote(orgId, "meter_reading", "upsert", req)
+        }
     }
 
     suspend fun listServices(orgId: String): List<ServiceEntity> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val remoteServices = createApiForUrl(remote.serverUrl, remote.accessToken).listServices().items
+                remoteServices.forEach { s ->
+                    dao.upsertService(
+                        ServiceEntity(
+                            id = s.id,
+                            organizationId = orgId,
+                            name = s.name,
+                            pricingMode = s.pricingMode,
+                            unitPrice = s.unitPrice,
+                            isActive = true
+                        )
+                    )
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải danh sách dịch vụ.")
+                }
+            }
+        }
         return dao.listServices(orgId)
     }
 
@@ -928,6 +1431,29 @@ class LocalRoomCareRepository(
         val cleanName = name.trim()
         if (cleanName.isEmpty() || unitPrice < 0) {
             throw BusinessException("Tên dịch vụ và đơn giá không hợp lệ")
+        }
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val dto = createApiForUrl(remote.serverUrl, remote.accessToken).createService(
+                    CreateServiceRequest(cleanName, pricingMode, unitPrice)
+                )
+                dao.upsertService(
+                    ServiceEntity(
+                        id = dto.id,
+                        organizationId = orgId,
+                        name = dto.name,
+                        pricingMode = dto.pricingMode,
+                        unitPrice = dto.unitPrice,
+                        isActive = true
+                    )
+                )
+                return
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể lưu dịch vụ.")
+                }
+            }
         }
         dao.upsertService(
             ServiceEntity(
@@ -947,12 +1473,61 @@ class LocalRoomCareRepository(
     }
 
     suspend fun listRoomMembers(orgId: String, roomId: String): List<RoomMemberEntity> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val remoteMembers = createApiForUrl(remote.serverUrl, remote.accessToken).listRoomMembers(roomId).items
+                val localExisting = dao.listRoomMembers(orgId, roomId).associateBy { it.id }
+                val remoteIds = remoteMembers.map { it.id }.toSet()
+                remoteMembers.forEach { m ->
+                    dao.insertRoomMember(
+                        RoomMemberEntity(
+                            id = m.id,
+                            organizationId = orgId,
+                            roomId = m.roomId.ifBlank { roomId },
+                            fullName = m.fullName,
+                            phone = m.phone,
+                            idNumber = m.idNumber
+                        )
+                    )
+                }
+                for ((id, _) in localExisting) {
+                    if (id !in remoteIds) dao.deleteRoomMember(orgId, id)
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải thành viên phòng.")
+                }
+            }
+        }
         return dao.listRoomMembers(orgId, roomId)
     }
 
     suspend fun addRoomMember(orgId: String, roomId: String, fullName: String, phone: String, idNumber: String) {
         val cleanName = fullName.trim()
         if (cleanName.isEmpty()) throw BusinessException("Họ tên thành viên không được để trống")
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            val dto = try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).addRoomMember(
+                    roomId = roomId,
+                    request = CreateRoomMemberRequest(cleanName, phone.trim(), idNumber.trim())
+                )
+            } catch (raw: Exception) {
+                throw ApiErrorParser.parse(raw, "Không thể thêm thành viên phòng.")
+            }
+            dao.insertRoomMember(
+                RoomMemberEntity(
+                    id = dto.id,
+                    organizationId = orgId,
+                    roomId = dto.roomId.ifBlank { roomId },
+                    fullName = dto.fullName,
+                    phone = dto.phone,
+                    idNumber = dto.idNumber
+                )
+            )
+            return
+        }
         dao.insertRoomMember(
             RoomMemberEntity(
                 id = UUID.randomUUID().toString(),
@@ -966,6 +1541,17 @@ class LocalRoomCareRepository(
     }
 
     suspend fun deleteRoomMember(orgId: String, memberId: String) {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            val roomId = dao.listAllRoomMembers(orgId).firstOrNull { it.id == memberId }?.roomId.orEmpty()
+            if (roomId.isNotBlank()) {
+                try {
+                    createApiForUrl(remote.serverUrl, remote.accessToken).deleteRoomMember(roomId, memberId)
+                } catch (raw: Exception) {
+                    throw ApiErrorParser.parse(raw, "Không thể xóa thành viên phòng.")
+                }
+            }
+        }
         dao.deleteRoomMember(orgId, memberId)
     }
 
@@ -1161,7 +1747,67 @@ class LocalRoomCareRepository(
         return entity
     }
 
+    private suspend fun refreshInvoicesFromApi(api: RoomCareApi, orgId: String) {
+        val existingInvoices = dao.listInvoices(orgId).associateBy { it.id }
+        val existingRooms = dao.listRooms(orgId, "").associateBy { it.id }
+        val remoteInvoices = api.listInvoices().items
+        remoteInvoices.forEach { inv ->
+            val local = existingInvoices[inv.id]
+            dao.upsertInvoice(
+                InvoiceEntity(
+                    id = inv.id,
+                    organizationId = orgId,
+                    roomId = inv.roomId,
+                    roomCode = inv.roomCode,
+                    tenantName = local?.tenantName.orEmpty(),
+                    billingPeriod = inv.billingPeriod,
+                    rentAmount = local?.rentAmount ?: inv.totalAmount,
+                    electricityUsage = local?.electricityUsage ?: 0,
+                    electricityAmount = local?.electricityAmount ?: 0,
+                    waterUsage = local?.waterUsage ?: 0,
+                    waterAmount = local?.waterAmount ?: 0,
+                    otherServiceAmount = local?.otherServiceAmount ?: 0,
+                    serviceBreakdown = local?.serviceBreakdown.orEmpty(),
+                    totalAmount = inv.totalAmount,
+                    paidAmount = inv.paidAmount,
+                    status = inv.status,
+                    qrPayload = inv.qrPayload
+                )
+            )
+            if (inv.contractId.isNotBlank() && dao.getLatestContractForRoom(orgId, inv.roomId) == null) {
+                val room = existingRooms[inv.roomId]
+                dao.upsertContract(
+                    ContractEntity(
+                        id = inv.contractId,
+                        organizationId = orgId,
+                        roomId = inv.roomId,
+                        roomCode = inv.roomCode,
+                        contractCode = "HĐ-${inv.roomCode}",
+                        tenantName = room?.tenantName.orEmpty(),
+                        tenantPhone = room?.tenantPhone.orEmpty(),
+                        monthlyRent = room?.basePrice ?: inv.totalAmount,
+                        depositAmount = 0L,
+                        startDate = "",
+                        endDate = "",
+                        notes = "",
+                        status = "active"
+                    )
+                )
+            }
+        }
+    }
+
     suspend fun listInvoices(orgId: String): List<InvoiceEntity> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                refreshInvoicesFromApi(createApiForUrl(remote.serverUrl, remote.accessToken), orgId)
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải danh sách hóa đơn.")
+                }
+            }
+        }
         return dao.listInvoices(orgId)
     }
 
@@ -1463,6 +2109,30 @@ class LocalRoomCareRepository(
     }
 
     suspend fun listMaintenanceRequests(orgId: String, roomIdFilter: String = ""): List<MaintenanceRequestEntity> {
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val remoteItems = createApiForUrl(remote.serverUrl, remote.accessToken).listMaintenanceRequests().items
+                remoteItems.forEach { mr ->
+                    dao.insertMaintenanceRequest(
+                        MaintenanceRequestEntity(
+                            id = mr.id,
+                            organizationId = orgId,
+                            roomId = mr.roomId,
+                            roomCode = mr.roomCode,
+                            title = mr.title,
+                            description = mr.description,
+                            status = mr.status,
+                            createdAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể tải yêu cầu sửa chữa.")
+                }
+            }
+        }
         return dao.listMaintenanceRequests(orgId, roomIdFilter)
     }
 
@@ -1475,7 +2145,23 @@ class LocalRoomCareRepository(
     ) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) throw BusinessException("Tiêu đề sự cố không được để trống")
-        val reqId = UUID.randomUUID().toString()
+        val cleanDesc = description.trim()
+        var syncedRemotely = false
+        var reqId = UUID.randomUUID().toString()
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                val created = createApiForUrl(remote.serverUrl, remote.accessToken).createMaintenanceRequest(
+                    CreateMaintenanceRequest(roomId = roomId, title = cleanTitle, description = cleanDesc)
+                )
+                reqId = created.id
+                syncedRemotely = true
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể gửi yêu cầu sửa chữa.")
+                }
+            }
+        }
         dao.insertMaintenanceRequest(
             MaintenanceRequestEntity(
                 id = reqId,
@@ -1483,7 +2169,7 @@ class LocalRoomCareRepository(
                 roomId = roomId,
                 roomCode = roomCode,
                 title = cleanTitle,
-                description = description.trim(),
+                description = cleanDesc,
                 status = "pending",
                 createdAtMillis = System.currentTimeMillis()
             )
@@ -1499,17 +2185,36 @@ class LocalRoomCareRepository(
                 createdAtMillis = System.currentTimeMillis()
             )
         )
-        enqueueOutboxIfRemote(
-            orgId,
-            "maintenance",
-            "create",
-            OutboxMaintenancePayload(id = reqId, roomId = roomId, title = cleanTitle, description = description.trim())
-        )
+        if (!syncedRemotely) {
+            enqueueOutboxIfRemote(
+                orgId,
+                "maintenance",
+                "create",
+                OutboxMaintenancePayload(id = reqId, roomId = roomId, title = cleanTitle, description = cleanDesc)
+            )
+        }
     }
 
     suspend fun updateMaintenanceStatus(orgId: String, reqId: String, status: String) {
+        var syncedRemotely = false
+        val remote = activeRemoteSession()
+        if (remote != null) {
+            try {
+                createApiForUrl(remote.serverUrl, remote.accessToken).updateMaintenanceStatus(
+                    requestId = reqId,
+                    request = UpdateMaintenanceStatusRequest(status)
+                )
+                syncedRemotely = true
+            } catch (raw: Exception) {
+                if (raw !is IOException) {
+                    throw ApiErrorParser.parse(raw, "Không thể cập nhật trạng thái sửa chữa.")
+                }
+            }
+        }
         dao.updateMaintenanceStatus(orgId, reqId, status)
-        enqueueOutboxIfRemote(orgId, "maintenance", "status", OutboxMaintenancePayload(id = reqId, status = status))
+        if (!syncedRemotely) {
+            enqueueOutboxIfRemote(orgId, "maintenance", "status", OutboxMaintenancePayload(id = reqId, status = status))
+        }
     }
 
     suspend fun exportMonthlyCsvReport(orgId: String, period: String): String {

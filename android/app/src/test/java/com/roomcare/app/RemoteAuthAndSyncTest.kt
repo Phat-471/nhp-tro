@@ -211,7 +211,7 @@ class RemoteAuthAndSyncTest {
                 )
                 "/api/v1/sync/bootstrap" -> jsonResponse(
                     req, 200,
-                    """{"settings":{"organization_id":"org1","name":"Nhà Trọ Trung Tâm","billing_day":5,"electricity_unit_price":3800,"water_billing_mode":"per_cubic_meter","water_unit_price":18000,"bank_bin":"970436","bank_account_no":"0123456","bank_account_name":"NGUYEN VAN A"},"properties":[{"id":"prop1","name":"Khu A","address":"12 Lê Lợi"}],"rooms":[{"id":"room1","property_id":"prop1","code":"P101","base_price":3500000,"status":"occupied","notes":""}],"services":[],"invoices":[{"id":"inv1","contract_id":"c1","room_id":"room1","room_code":"P101","billing_period":"2026-12","total_amount":3900000,"paid_amount":0,"status":"issued","qr_payload":"QR1"}],"expenses":[],"maintenance_requests":[]}"""
+                    """{"settings":{"organization_id":"org1","name":"Nhà Trọ Trung Tâm","billing_day":5,"electricity_unit_price":3800,"water_billing_mode":"per_cubic_meter","water_unit_price":18000,"bank_bin":"970436","bank_account_no":"0123456","bank_account_name":"NGUYEN VAN A"},"properties":[{"id":"prop1","name":"Khu A","address":"12 Lê Lợi"}],"rooms":[{"id":"room1","property_id":"prop1","code":"P101","base_price":3500000,"status":"occupied","notes":""}],"contracts":[{"id":"c1","room_id":"room1","tenant_id":"t1","tenant_name":"Nguyễn Văn A","tenant_phone":"0988111222","tenant_id_number":"079001","monthly_rent":3500000,"deposit_amount":3500000,"start_date":"2026-01-01","end_date":"2026-12-31","status":"active"}],"room_members":[{"id":"m1","room_id":"room1","full_name":"Trần Thị B","phone":"0988333444","id_number":"079002"}],"staff":[{"user_id":"st1","full_name":"NV Kho","phone":"0911000999","permissions":["room","meter"],"is_active":true}],"services":[],"meter_readings":[{"id":"mr1","room_id":"room1","billing_period":"2026-12","electricity_old":100,"electricity_new":150,"water_old":10,"water_new":15}],"invoices":[{"id":"inv1","contract_id":"c1","room_id":"room1","room_code":"P101","billing_period":"2026-12","total_amount":3900000,"paid_amount":0,"status":"issued","qr_payload":"QR1"}],"expenses":[],"maintenance_requests":[]}"""
                 )
                 else -> jsonResponse(req, 404, """{"error":{"code":"NOT_FOUND","message":"Not found"}}""")
             }
@@ -222,6 +222,11 @@ class RemoteAuthAndSyncTest {
         assertTrue(capturedAuthHeaders.any { it == "Bearer jwt-real-123" })
         assertEquals("Nhà Trọ Trung Tâm", repo.getSettings("org1").name)
         assertEquals(1, repo.listRooms("org1").size)
+        assertEquals("Nguyễn Văn A", dao.getRoom("org1", "room1")?.tenantName)
+        assertEquals("c1", dao.getLatestContractForRoom("org1", "room1")?.id)
+        assertEquals(1, dao.listRoomMembers("org1", "room1").size)
+        assertEquals(1, dao.listStaff("org1").size)
+        assertEquals(150, dao.getLatestMeterReading("org1", "room1")?.electricityNew)
         assertEquals(1, repo.listInvoices("org1").size)
     }
 
@@ -336,5 +341,116 @@ class RemoteAuthAndSyncTest {
         } catch (_: BusinessException) {
             assertEquals(1, dao.listInvoices("org1").size)
         }
+    }
+
+    @Test
+    fun staffRoomContractMembersAndCheckout_hitRealApiEndpoints() = runBlocking<Unit> {
+        val dao = SyncMemoryDao()
+        val sessionRef = AtomicReference(
+            UserSession(
+                accessToken = "jwt-owner",
+                userId = "u1",
+                organizationId = "org1",
+                role = "owner",
+                serverUrl = "https://api.nhptro.vn/"
+            )
+        )
+        dao.insertOrganization(OrganizationEntity(id = "org1", name = "Nhà Trọ A"))
+        val calledEndpoints = mutableListOf<String>()
+
+        val repo = buildTestRepo(dao, sessionRef) { req ->
+            calledEndpoints.add("${req.method} ${req.url.encodedPath}")
+            when {
+                req.method == "POST" && req.url.encodedPath == "/api/v1/staff" -> jsonResponse(
+                    req, 201,
+                    """{"user_id":"staff-srv-1","full_name":"NV B","phone":"0911223344","permissions":["meter"],"is_active":true}"""
+                )
+                req.method == "GET" && req.url.encodedPath == "/api/v1/staff" -> jsonResponse(
+                    req, 200,
+                    """{"items":[{"user_id":"staff-srv-1","full_name":"NV B","phone":"0911223344","permissions":["meter"],"is_active":true}]}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/properties" -> jsonResponse(
+                    req, 201,
+                    """{"id":"prop-srv-1","name":"Khu 1","address":"123 Lê Lợi"}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/rooms" -> jsonResponse(
+                    req, 201,
+                    """{"id":"room-srv-1","property_id":"prop-srv-1","code":"P101","base_price":3500000,"status":"vacant","notes":""}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/tenants" -> jsonResponse(
+                    req, 201,
+                    """{"id":"ten-srv-1","full_name":"Khách A","phone":"0988776655","id_number":"","notes":""}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/contracts" -> jsonResponse(
+                    req, 201,
+                    """{"id":"ctr-srv-1","room_id":"room-srv-1","tenant_id":"ten-srv-1","monthly_rent":3500000,"deposit_amount":3500000,"start_date":"2026-12-11","end_date":"2027-12-11","status":"active"}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/rooms/room-srv-1/members" -> jsonResponse(
+                    req, 201,
+                    """{"id":"mem-srv-1","room_id":"room-srv-1","full_name":"Bạn ở cùng","phone":"0900112233","id_number":"079123456"}"""
+                )
+                req.method == "GET" && req.url.encodedPath == "/api/v1/rooms/room-srv-1/members" -> jsonResponse(
+                    req, 200,
+                    """{"items":[{"id":"mem-srv-1","room_id":"room-srv-1","full_name":"Bạn ở cùng","phone":"0900112233","id_number":"079123456"}]}"""
+                )
+                req.method == "POST" && req.url.encodedPath == "/api/v1/rooms/room-srv-1/checkout" -> jsonResponse(
+                    req, 200,
+                    """{"room_id":"room-srv-1","deposit_held":3500000,"unpaid_debt":0,"extra_damage_fee":200000,"net_refund":3300000}"""
+                )
+                else -> jsonResponse(req, 404, """{"error":{"code":"NOT_FOUND","message":"Not found"}}""")
+            }
+        }
+
+        repo.createStaff("org1", "NV B", "0911223344", "123456", listOf("meter"))
+        assertEquals("staff-srv-1", repo.listStaff("org1").first().id)
+
+        repo.createProperty("org1", "Khu 1", "123 Lê Lợi")
+        repo.createRoom("org1", "prop-srv-1", "P101", 1, 18, "Phòng đơn", 3500000L, 3500000L, "occupied", "Khách A", "0988776655")
+        assertEquals("ctr-srv-1", repo.getLatestContractForRoom("org1", "room-srv-1")?.id)
+
+        repo.addRoomMember("org1", "room-srv-1", "Bạn ở cùng", "0900112233", "079123456")
+        assertEquals(1, repo.listRoomMembers("org1", "room-srv-1").size)
+
+        val refund = repo.checkoutRoom("org1", "room-srv-1", 200000L)
+        assertEquals(3300000L, refund)
+        assertTrue(calledEndpoints.contains("POST /api/v1/staff"))
+        assertTrue(calledEndpoints.contains("POST /api/v1/tenants"))
+        assertTrue(calledEndpoints.contains("POST /api/v1/contracts"))
+        assertTrue(calledEndpoints.contains("POST /api/v1/rooms/room-srv-1/checkout"))
+    }
+
+    @Test
+    fun staffLoginOverHttpDebugServer_preservesPermissionsAndAllowsCriticalOps() = runBlocking<Unit> {
+        val dao = SyncMemoryDao()
+        val sessionRef = AtomicReference(UserSession(serverUrl = "http://180.93.36.222:18080/"))
+        val repo = LocalRoomCareRepository(
+            dao = dao,
+            sessionProvider = { sessionRef.get() },
+            enableRemoteNetwork = true,
+            enforceRemoteCriticalOps = true,
+            enforceHttps = false,
+            apiFactory = { url, tokenProvider, unauth ->
+                val mockClient = OkHttpClient.Builder()
+                    .addInterceptor(Interceptor { chain ->
+                        val req = chain.request()
+                        when (req.url.encodedPath) {
+                            "/api/v1/auth/login" -> jsonResponse(
+                                req, 200,
+                                """{"access_token":"jwt-staff-1","user_id":"st-1","organization_id":"org1","role":"staff","full_name":"Nhân viên Thu","phone":"0922334455","permissions":["room","payment"]}"""
+                            )
+                            "/api/v1/sync/bootstrap" -> jsonResponse(
+                                req, 200,
+                                """{"settings":{"organization_id":"org1","name":"Nhà Trọ A","billing_day":1,"electricity_unit_price":3500,"water_billing_mode":"per_cubic_meter","water_unit_price":15000,"bank_bin":"","bank_account_no":"","bank_account_name":""},"properties":[],"rooms":[],"contracts":[],"room_members":[],"staff":[],"services":[],"meter_readings":[],"invoices":[],"expenses":[],"maintenance_requests":[]}"""
+                            )
+                            else -> jsonResponse(req, 404, "{}")
+                        }
+                    })
+                    .build()
+                ApiClient.create(url, tokenProvider, unauth, customClient = mockClient)
+            }
+        )
+
+        val res = repo.login("0922334455", "123456")
+        assertEquals("room,payment", res.permissions)
     }
 }

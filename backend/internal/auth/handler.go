@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -35,12 +36,13 @@ type loginRequest struct {
 }
 
 type AuthResponse struct {
-	AccessToken    string `json:"access_token"`
-	UserID         string `json:"user_id"`
-	OrganizationID string `json:"organization_id"`
-	Role           string `json:"role"`
-	FullName       string `json:"full_name"`
-	Phone          string `json:"phone"`
+	AccessToken    string   `json:"access_token"`
+	UserID         string   `json:"user_id"`
+	OrganizationID string   `json:"organization_id"`
+	Role           string   `json:"role"`
+	FullName       string   `json:"full_name"`
+	Phone          string   `json:"phone"`
+	Permissions    []string `json:"permissions,omitempty"`
 }
 
 // RegisterOwner creates a new organization and its initial owner account in one transaction.
@@ -139,17 +141,18 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var (
 		userID, passwordHash, fullName, orgID, role string
 		userActive, memberActive                    bool
+		permBytes                                   []byte
 	)
 
 	err := h.db.QueryRow(r.Context(), `
 		SELECT u.id, u.password_hash, u.full_name, u.is_active,
-		       m.organization_id, m.role, m.is_active
+		       m.organization_id, m.role, m.permissions, m.is_active
 		FROM users u
 		JOIN memberships m ON m.user_id = u.id
 		WHERE u.phone = $1
 		ORDER BY m.created_at ASC
 		LIMIT 1
-	`, req.Phone).Scan(&userID, &passwordHash, &fullName, &userActive, &orgID, &role, &memberActive)
+	`, req.Phone).Scan(&userID, &passwordHash, &fullName, &userActive, &orgID, &role, &permBytes, &memberActive)
 
 	if errors.Is(err, pgx.ErrNoRows) || !userActive || !memberActive || !CheckPassword(req.Password, passwordHash) {
 		httpx.WriteError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Số điện thoại hoặc mật khẩu không đúng")
@@ -166,6 +169,11 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var permissions []string
+	if len(permBytes) > 0 {
+		_ = json.Unmarshal(permBytes, &permissions)
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, AuthResponse{
 		AccessToken:    token,
 		UserID:         userID,
@@ -173,5 +181,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		Role:           role,
 		FullName:       fullName,
 		Phone:          req.Phone,
+		Permissions:    permissions,
 	})
 }

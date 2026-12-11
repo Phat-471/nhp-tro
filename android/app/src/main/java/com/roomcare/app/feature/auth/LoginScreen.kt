@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,7 +78,6 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var showServerDialog by remember { mutableStateOf(false) }
 
     BackHandler(enabled = step != AuthStep.WELCOME) {
         step = AuthStep.WELCOME
@@ -181,16 +179,6 @@ fun LoginScreen(
                                                             permissions = loginRes.permissions
                                                         )
                                                     )
-                                                } else if (creds.accessToken.isNotBlank() && !BuildConfig.REQUIRE_REMOTE_SYNC && repo.isOrganizationExists(creds.organizationId)) {
-                                                    sessionStore.saveSession(
-                                                        token = creds.accessToken,
-                                                        userId = creds.userId,
-                                                        organizationId = creds.organizationId,
-                                                        fullName = creds.fullName,
-                                                        role = creds.role,
-                                                        phone = creds.phone,
-                                                        permissions = creds.permissions
-                                                    )
                                                 } else {
                                                     errorMessage = "Phiên sinh trắc học đã cũ. Vui lòng đăng nhập lại bằng SĐT và mật khẩu."
                                                 }
@@ -214,44 +202,9 @@ fun LoginScreen(
                             Text("Đăng nhập bằng Vân tay / Khuôn mặt", color = RoomCareColors.NavyHeader, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    if (!BuildConfig.REQUIRE_REMOTE_SYNC) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        TextButton(
-                            enabled = !isLoading,
-                            onClick = {
-                                isLoading = true
-                                scope.launch {
-                                    try {
-                                        val res = repo.loginOrSeedDemo()
-                                        sessionStore.saveSession(
-                                            token = res.accessToken,
-                                            userId = res.userId,
-                                            organizationId = res.organizationId,
-                                            fullName = res.fullName,
-                                            role = res.role,
-                                            phone = res.phone
-                                        )
-                                    } finally {
-                                        isLoading = false
-                                    }
-                                }
-                            }
-                        ) {
-                            Text(
-                                if (isLoading) "Đang nạp dữ liệu mẫu..." else "Dùng thử nhanh (Dữ liệu mẫu)",
-                                color = RoomCareColors.NavyHeader,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    if (!BuildConfig.ENFORCE_HTTPS) {
-                        TextButton(onClick = { showServerDialog = true }) {
-                            Text("Máy chủ API: ${session.serverUrl}", style = MaterialTheme.typography.bodySmall, color = RoomCareColors.PrimaryBlue)
-                        }
-                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Phiên bản 1.0.0",
+                        text = "Phiên bản ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.bodySmall,
                         color = RoomCareColors.TextSecondary
                     )
@@ -413,43 +366,5 @@ fun LoginScreen(
                 }
             }
         }
-    }
-
-    if (showServerDialog) {
-        var urlInput by remember(session.serverUrl) { mutableStateOf(session.serverUrl) }
-        var urlErr by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { showServerDialog = false },
-            title = { Text("Cấu hình máy chủ API", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it; urlErr = null },
-                        label = { Text("URL Backend Go") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (urlErr != null) {
-                        Text(urlErr!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    scope.launch {
-                        try {
-                            sessionStore.setServerUrl(urlInput)
-                            showServerDialog = false
-                        } catch (e: Exception) {
-                            urlErr = toUserFriendlyError(e, "Địa chỉ máy chủ không hợp lệ.")
-                        }
-                    }
-                }) { Text("Lưu") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showServerDialog = false }) { Text("Hủy") }
-            }
-        )
     }
 }

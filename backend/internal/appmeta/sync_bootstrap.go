@@ -1,6 +1,7 @@
 package appmeta
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/roomcare/backend/internal/billing"
@@ -11,14 +12,42 @@ import (
 	"github.com/roomcare/backend/internal/tenant"
 )
 
+type BootstrapContractDto struct {
+	ID             string `json:"id"`
+	RoomID         string `json:"room_id"`
+	TenantID       string `json:"tenant_id"`
+	TenantName     string `json:"tenant_name"`
+	TenantPhone    string `json:"tenant_phone"`
+	TenantIDNumber string `json:"tenant_id_number"`
+	MonthlyRent    int64  `json:"monthly_rent"`
+	DepositAmount  int64  `json:"deposit_amount"`
+	StartDate      string `json:"start_date"`
+	EndDate        string `json:"end_date"`
+	Status         string `json:"status"`
+}
+
+type BootstrapMeterReadingDto struct {
+	ID             string `json:"id"`
+	RoomID         string `json:"room_id"`
+	BillingPeriod  string `json:"billing_period"`
+	ElectricityOld int    `json:"electricity_old"`
+	ElectricityNew int    `json:"electricity_new"`
+	WaterOld       int    `json:"water_old"`
+	WaterNew       int    `json:"water_new"`
+}
+
 type BootstrapSyncResponse struct {
 	Settings            org.Settings                 `json:"settings"`
 	Properties          []property.Property          `json:"properties"`
 	Rooms               []property.Room              `json:"rooms"`
+	Contracts           []BootstrapContractDto       `json:"contracts"`
+	RoomMembers         []tenant.RoomMemberDto       `json:"room_members"`
+	Staff               []org.StaffDto               `json:"staff"`
 	Services            []billing.ServiceDto         `json:"services"`
+	MeterReadings       []BootstrapMeterReadingDto   `json:"meter_readings"`
 	Invoices            []billing.InvoiceDto         `json:"invoices"`
 	Expenses            []billing.ExpenseDto         `json:"expenses"`
-	MaintenanceRequests []tenant.MaintenanceDto       `json:"maintenance_requests"`
+	MaintenanceRequests []tenant.MaintenanceDto      `json:"maintenance_requests"`
 }
 
 // BootstrapSync returns all core organization entities in a single compressed response.
@@ -32,7 +61,11 @@ func (h *Handler) BootstrapSync(w http.ResponseWriter, r *http.Request) {
 	resp := BootstrapSyncResponse{
 		Properties:          make([]property.Property, 0),
 		Rooms:               make([]property.Room, 0),
+		Contracts:           make([]BootstrapContractDto, 0),
+		RoomMembers:         make([]tenant.RoomMemberDto, 0),
+		Staff:               make([]org.StaffDto, 0),
 		Services:            make([]billing.ServiceDto, 0),
+		MeterReadings:       make([]BootstrapMeterReadingDto, 0),
 		Invoices:            make([]billing.InvoiceDto, 0),
 		Expenses:            make([]billing.ExpenseDto, 0),
 		MaintenanceRequests: make([]tenant.MaintenanceDto, 0),
@@ -145,6 +178,99 @@ func (h *Handler) BootstrapSync(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mRows.Close()
+
+	cRows, err := h.db.Query(r.Context(), `
+		SELECT c.id, c.room_id, c.tenant_id, t.full_name, t.phone, t.id_number,
+		       c.monthly_rent, c.deposit_amount,
+		       TO_CHAR(c.start_date, 'YYYY-MM-DD'),
+		       COALESCE(TO_CHAR(c.end_date, 'YYYY-MM-DD'), ''),
+		       c.status
+		FROM contracts c
+		JOIN tenants t ON t.id = c.tenant_id
+		WHERE c.organization_id = $1
+		  AND c.status = 'active'
+		  AND ($2 <> 'tenant' OR t.user_id = $3)
+		ORDER BY c.created_at DESC
+	`, claims.OrganizationID, claims.Role, claims.UserID)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tải hợp đồng")
+		return
+	}
+	for cRows.Next() {
+		var c BootstrapContractDto
+		if cRows.Scan(&c.ID, &c.RoomID, &c.TenantID, &c.TenantName, &c.TenantPhone, &c.TenantIDNumber, &c.MonthlyRent, &c.DepositAmount, &c.StartDate, &c.EndDate, &c.Status) == nil {
+			resp.Contracts = append(resp.Contracts, c)
+		}
+	}
+	cRows.Close()
+
+	rmRows, err := h.db.Query(r.Context(), `
+		SELECT DISTINCT rmem.id, rmem.room_id, rmem.full_name, rmem.phone, rmem.id_number
+		FROM room_members rmem
+		LEFT JOIN contracts c ON c.room_id = rmem.room_id AND c.status = 'active'
+		LEFT JOIN tenants t ON t.id = c.tenant_id
+		WHERE rmem.organization_id = $1
+		  AND ($2 <> 'tenant' OR t.user_id = $3)
+		ORDER BY rmem.full_name ASC
+	`, claims.OrganizationID, claims.Role, claims.UserID)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tải thành viên phòng")
+		return
+	}
+	for rmRows.Next() {
+		var m tenant.RoomMemberDto
+		if rmRows.Scan(&m.ID, &m.RoomID, &m.FullName, &m.Phone, &m.IDNumber) == nil {
+			resp.RoomMembers = append(resp.RoomMembers, m)
+		}
+	}
+	rmRows.Close()
+
+	mrRows, err := h.db.Query(r.Context(), `
+		SELECT mr.id, mr.room_id, mr.billing_period, mr.electricity_old, mr.electricity_new, mr.water_old, mr.water_new
+		FROM meter_readings mr
+		LEFT JOIN contracts c ON c.room_id = mr.room_id AND c.status = 'active'
+		LEFT JOIN tenants t ON t.id = c.tenant_id
+		WHERE mr.organization_id = $1
+		  AND ($2 <> 'tenant' OR t.user_id = $3)
+		ORDER BY mr.billing_period DESC
+	`, claims.OrganizationID, claims.Role, claims.UserID)
+	if err != nil {
+		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tải chỉ số điện nước")
+		return
+	}
+	for mrRows.Next() {
+		var mr BootstrapMeterReadingDto
+		if mrRows.Scan(&mr.ID, &mr.RoomID, &mr.BillingPeriod, &mr.ElectricityOld, &mr.ElectricityNew, &mr.WaterOld, &mr.WaterNew) == nil {
+			resp.MeterReadings = append(resp.MeterReadings, mr)
+		}
+	}
+	mrRows.Close()
+
+	if claims.Role == "owner" {
+		stRows, err := h.db.Query(r.Context(), `
+			SELECT u.id, u.full_name, u.phone, m.permissions, m.is_active
+			FROM memberships m
+			JOIN users u ON u.id = m.user_id
+			WHERE m.organization_id = $1 AND m.role = 'staff'
+			ORDER BY u.full_name ASC
+		`, claims.OrganizationID)
+		if err != nil {
+			httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tải danh sách nhân viên")
+			return
+		}
+		for stRows.Next() {
+			var s org.StaffDto
+			var permBytes []byte
+			if stRows.Scan(&s.UserID, &s.FullName, &s.Phone, &permBytes, &s.IsActive) == nil {
+				_ = json.Unmarshal(permBytes, &s.Permissions)
+				if s.Permissions == nil {
+					s.Permissions = []string{}
+				}
+				resp.Staff = append(resp.Staff, s)
+			}
+		}
+		stRows.Close()
+	}
 
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }

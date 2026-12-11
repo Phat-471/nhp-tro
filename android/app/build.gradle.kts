@@ -45,8 +45,8 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/\"")
-            buildConfigField("Boolean", "REQUIRE_REMOTE_SYNC", "false")
+            buildConfigField("String", "API_BASE_URL", "\"http://180.93.36.222:18080/\"")
+            buildConfigField("Boolean", "REQUIRE_REMOTE_SYNC", "true")
             buildConfigField("Boolean", "ENFORCE_HTTPS", "false")
         }
         release {

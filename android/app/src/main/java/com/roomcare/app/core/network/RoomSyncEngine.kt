@@ -1,16 +1,20 @@
 package com.roomcare.app.core.network
 
 import com.google.gson.Gson
+import com.roomcare.app.core.local.db.ContractEntity
 import com.roomcare.app.core.local.db.ExpenseEntity
 import com.roomcare.app.core.local.db.InvoiceEntity
 import com.roomcare.app.core.local.db.MaintenanceRequestEntity
+import com.roomcare.app.core.local.db.MeterReadingEntity
 import com.roomcare.app.core.local.db.NotificationEntity
 import com.roomcare.app.core.local.db.OrganizationEntity
 import com.roomcare.app.core.local.db.PendingSyncOpEntity
 import com.roomcare.app.core.local.db.PropertyEntity
 import com.roomcare.app.core.local.db.RoomCareDao
 import com.roomcare.app.core.local.db.RoomEntity
+import com.roomcare.app.core.local.db.RoomMemberEntity
 import com.roomcare.app.core.local.db.ServiceEntity
+import com.roomcare.app.core.local.db.UserEntity
 import com.roomcare.app.core.ui.BusinessException
 import java.io.IOException
 import java.util.UUID
@@ -152,12 +156,16 @@ class RoomSyncEngine(
             val settings = boot.settings ?: api.getSettings()
             ServerSnapshot(
                 settings = settings,
-                properties = boot.properties,
-                rooms = boot.rooms,
-                services = boot.services,
-                invoices = boot.invoices,
-                expenses = boot.expenses,
-                maintenance = boot.maintenanceRequests
+                properties = boot.properties.orEmpty(),
+                rooms = boot.rooms.orEmpty(),
+                contracts = boot.contracts.orEmpty(),
+                roomMembers = boot.roomMembers.orEmpty(),
+                staff = boot.staff.orEmpty(),
+                services = boot.services.orEmpty(),
+                meterReadings = boot.meterReadings.orEmpty(),
+                invoices = boot.invoices.orEmpty(),
+                expenses = boot.expenses.orEmpty(),
+                maintenance = boot.maintenanceRequests.orEmpty()
             )
         } catch (e: retrofit2.HttpException) {
             if (e.code() != 404) throw e
@@ -166,7 +174,11 @@ class RoomSyncEngine(
                 settings = api.getSettings(),
                 properties = api.listProperties().items,
                 rooms = api.listRooms().items,
+                contracts = emptyList(),
+                roomMembers = emptyList(),
+                staff = runCatching { api.listStaff().items }.getOrDefault(emptyList()),
                 services = api.listServices().items,
+                meterReadings = emptyList(),
                 invoices = api.listInvoices().items,
                 expenses = api.listExpenses().items,
                 maintenance = api.listMaintenanceRequests().items
@@ -223,7 +235,11 @@ class RoomSyncEngine(
 
     private suspend fun applySnapshotToRoom(orgId: String, snapshot: ServerSnapshot) {
         val existingRooms = dao.listRooms(orgId, "").associateBy { it.id }
+        val existingContracts = dao.listContracts(orgId).associateBy { it.id }
         val existingInvoices = dao.listInvoices(orgId).associateBy { it.id }
+        val existingStaff = dao.listStaff(orgId).associateBy { it.id }
+        val activeContractByRoomId = snapshot.contracts.associateBy { it.roomId }
+        val serverRoomById = snapshot.rooms.associateBy { it.id }
 
         runInTransaction {
             val s = snapshot.settings
@@ -254,6 +270,17 @@ class RoomSyncEngine(
 
             snapshot.rooms.forEach { r ->
                 val local = existingRooms[r.id]
+                val contract = activeContractByRoomId[r.id]
+                val tenantName = if (r.status == "occupied") {
+                    contract?.tenantName?.ifBlank { local?.tenantName.orEmpty() } ?: local?.tenantName.orEmpty()
+                } else {
+                    ""
+                }
+                val tenantPhone = if (r.status == "occupied") {
+                    contract?.tenantPhone?.ifBlank { local?.tenantPhone.orEmpty() } ?: local?.tenantPhone.orEmpty()
+                } else {
+                    ""
+                }
                 dao.upsertRoom(
                     RoomEntity(
                         id = r.id,
@@ -266,9 +293,90 @@ class RoomSyncEngine(
                         code = r.code,
                         basePrice = r.basePrice,
                         status = r.status,
-                        tenantName = local?.tenantName.orEmpty(),
-                        tenantPhone = local?.tenantPhone.orEmpty(),
+                        tenantName = tenantName,
+                        tenantPhone = tenantPhone,
                         notes = r.notes
+                    )
+                )
+            }
+
+            snapshot.contracts.forEach { c ->
+                val local = existingContracts[c.id]
+                val roomCode = serverRoomById[c.roomId]?.code
+                    ?: existingRooms[c.roomId]?.code
+                    ?: local?.roomCode
+                    ?: ""
+                dao.upsertContract(
+                    ContractEntity(
+                        id = c.id,
+                        organizationId = orgId,
+                        roomId = c.roomId,
+                        roomCode = roomCode,
+                        contractCode = local?.contractCode ?: "HĐ-${roomCode.ifBlank { c.id.take(4) }}",
+                        tenantName = c.tenantName.ifBlank { local?.tenantName.orEmpty() },
+                        tenantPhone = c.tenantPhone.ifBlank { local?.tenantPhone.orEmpty() },
+                        monthlyRent = if (c.monthlyRent > 0) c.monthlyRent else (local?.monthlyRent ?: 0L),
+                        depositAmount = c.depositAmount,
+                        startDate = c.startDate.ifBlank { local?.startDate.orEmpty() },
+                        endDate = c.endDate.ifBlank { local?.endDate.orEmpty() },
+                        notes = local?.notes.orEmpty(),
+                        status = c.status
+                    )
+                )
+            }
+
+            snapshot.roomMembers.forEach { m ->
+                dao.insertRoomMember(
+                    RoomMemberEntity(
+                        id = m.id,
+                        organizationId = orgId,
+                        roomId = m.roomId,
+                        fullName = m.fullName,
+                        phone = m.phone,
+                        idNumber = m.idNumber
+                    )
+                )
+            }
+
+            snapshot.staff.forEach { st ->
+                val entity = UserEntity(
+                    id = st.userId,
+                    organizationId = orgId,
+                    phone = st.phone,
+                    passwordHash = existingStaff[st.userId]?.passwordHash.orEmpty(),
+                    fullName = st.fullName,
+                    role = "staff",
+                    permissions = st.permissions.joinToString(","),
+                    isActive = st.isActive
+                )
+                val existingByPhone = dao.findUserByPhone(st.phone)
+                if (existingStaff.containsKey(st.userId)) {
+                    dao.updateUser(entity)
+                } else if (existingByPhone == null) {
+                    dao.insertUser(entity)
+                } else if (existingByPhone.id == st.userId) {
+                    dao.updateUser(entity)
+                }
+            }
+
+            existingContracts.values.forEach { localContract ->
+                val serverRoom = serverRoomById[localContract.roomId]
+                if (serverRoom != null && serverRoom.status == "vacant" && localContract.status == "active") {
+                    dao.updateContract(localContract.copy(status = "ended"))
+                }
+            }
+
+            snapshot.meterReadings.forEach { mr ->
+                dao.upsertMeterReading(
+                    MeterReadingEntity(
+                        id = mr.id,
+                        organizationId = orgId,
+                        roomId = mr.roomId,
+                        billingPeriod = mr.billingPeriod,
+                        electricityOld = mr.electricityOld,
+                        electricityNew = mr.electricityNew,
+                        waterOld = mr.waterOld,
+                        waterNew = mr.waterNew
                     )
                 )
             }
@@ -309,6 +417,26 @@ class RoomSyncEngine(
                         qrPayload = inv.qrPayload
                     )
                 )
+                if (inv.contractId.isNotBlank() && dao.getLatestContractForRoom(orgId, inv.roomId) == null) {
+                    val room = existingRooms[inv.roomId]
+                    dao.upsertContract(
+                        ContractEntity(
+                            id = inv.contractId,
+                            organizationId = orgId,
+                            roomId = inv.roomId,
+                            roomCode = inv.roomCode,
+                            contractCode = "HĐ-${inv.roomCode}",
+                            tenantName = room?.tenantName.orEmpty(),
+                            tenantPhone = room?.tenantPhone.orEmpty(),
+                            monthlyRent = room?.basePrice ?: inv.totalAmount,
+                            depositAmount = 0L,
+                            startDate = "",
+                            endDate = "",
+                            notes = "",
+                            status = "active"
+                        )
+                    )
+                }
             }
 
             snapshot.expenses.forEach { exp ->
@@ -347,7 +475,11 @@ class RoomSyncEngine(
         val settings: OrgSettingsDto,
         val properties: List<PropertyDto>,
         val rooms: List<RoomDto>,
+        val contracts: List<BootstrapContractDto>,
+        val roomMembers: List<RoomMemberDto>,
+        val staff: List<StaffDto>,
         val services: List<ServiceDto>,
+        val meterReadings: List<BootstrapMeterReadingDto>,
         val invoices: List<InvoiceDto>,
         val expenses: List<ExpenseDto>,
         val maintenance: List<MaintenanceDto>

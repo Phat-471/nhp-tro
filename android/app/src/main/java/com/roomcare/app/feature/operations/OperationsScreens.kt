@@ -76,9 +76,17 @@ fun StaffManagementScreen(
     val scope = rememberCoroutineScope()
     var staffList by remember { mutableStateOf<List<UserEntity>>(emptyList()) }
     var showAdd by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
 
     fun load() {
-        scope.launch { staffList = repo.listStaff(session.organizationId) }
+        scope.launch {
+            try {
+                actionError = null
+                staffList = repo.listStaff(session.organizationId)
+            } catch (e: Exception) {
+                actionError = toUserFriendlyError(e, "Không thể tải danh sách nhân viên.")
+            }
+        }
     }
 
     LaunchedEffect(Unit) { load() }
@@ -98,7 +106,11 @@ fun StaffManagementScreen(
         }
     ) { innerPadding ->
         if (staffList.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp), contentAlignment = Alignment.Center) {
+            Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                if (actionError != null) {
+                    Text(actionError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
                 Text("Chưa có nhân viên nào. Bấm + để tạo tài khoản nhân viên.", color = RoomCareColors.TextSecondary)
             }
         } else {
@@ -106,6 +118,11 @@ fun StaffManagementScreen(
                 modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (actionError != null) {
+                    item {
+                        Text(actionError!!, color = RoomCareColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 items(staffList, key = { it.id }) { staff ->
                     val currentPerms = staff.permissions.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
                     NhpCard(modifier = Modifier.fillMaxWidth()) {
@@ -124,15 +141,23 @@ fun StaffManagementScreen(
                                         checked = staff.isActive,
                                         onCheckedChange = { active ->
                                             scope.launch {
-                                                repo.updateStaff(session.organizationId, staff.id, currentPerms.toList(), active)
-                                                load()
+                                                try {
+                                                    repo.updateStaff(session.organizationId, staff.id, currentPerms.toList(), active)
+                                                    load()
+                                                } catch (e: Exception) {
+                                                    actionError = toUserFriendlyError(e, "Không thể cập nhật trạng thái nhân viên.")
+                                                }
                                             }
                                         }
                                     )
                                     IconButton(onClick = {
                                         scope.launch {
-                                            repo.deleteStaff(session.organizationId, staff.id)
-                                            load()
+                                            try {
+                                                repo.deleteStaff(session.organizationId, staff.id)
+                                                load()
+                                            } catch (e: Exception) {
+                                                actionError = toUserFriendlyError(e, "Không thể xóa nhân viên.")
+                                            }
                                         }
                                     }) {
                                         Icon(Icons.Filled.Delete, contentDescription = "Xóa", tint = RoomCareColors.ErrorText)
@@ -149,8 +174,12 @@ fun StaffManagementScreen(
                                         onCheckedChange = { checked ->
                                             val updated = if (checked) currentPerms + key else currentPerms - key
                                             scope.launch {
-                                                repo.updateStaff(session.organizationId, staff.id, updated.toList(), staff.isActive)
-                                                load()
+                                                try {
+                                                    repo.updateStaff(session.organizationId, staff.id, updated.toList(), staff.isActive)
+                                                    load()
+                                                } catch (e: Exception) {
+                                                    actionError = toUserFriendlyError(e, "Không thể cập nhật quyền nhân viên.")
+                                                }
                                             }
                                         }
                                     )

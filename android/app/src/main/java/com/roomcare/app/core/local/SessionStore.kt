@@ -162,7 +162,15 @@ class SessionStore(private val context: Context) {
 
     private fun sanitizeServerUrl(stored: String): String {
         val normalized = ApiClient.normalizeBaseUrl(stored)
+        val defaultUrl = ApiClient.normalizeBaseUrl(BuildConfig.API_BASE_URL)
         if (normalized.isBlank()) return BuildConfig.API_BASE_URL
+        val isLegacyLocal = normalized.startsWith("http://10.0.2.2") || normalized.startsWith("http://127.0.0.1")
+        val defaultIsRemote = defaultUrl.isNotBlank() &&
+            !defaultUrl.startsWith("http://10.0.2.2") &&
+            !defaultUrl.startsWith("http://127.0.0.1")
+        if (isLegacyLocal && defaultIsRemote) {
+            return BuildConfig.API_BASE_URL
+        }
         if (BuildConfig.ENFORCE_HTTPS && !ApiClient.isHttpsUrl(normalized)) {
             return BuildConfig.API_BASE_URL
         }
