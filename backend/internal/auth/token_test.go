@@ -20,6 +20,15 @@ func TestSignAndVerifyToken(t *testing.T) {
 	if claims.UserID != "user-1" || claims.OrganizationID != "org-1" || claims.Role != "owner" {
 		t.Fatalf("unexpected claims: %+v", claims)
 	}
+
+	sToken, err := SignSessionToken(secret, "user-1", "org-1", "owner", "sess-abc-123", time.Hour)
+	if err != nil {
+		t.Fatalf("SignSessionToken failed: %v", err)
+	}
+	sClaims, err := VerifyToken(secret, sToken)
+	if err != nil || sClaims.SessionID != "sess-abc-123" {
+		t.Fatalf("expected session id sid, got %+v err=%v", sClaims, err)
+	}
 }
 
 func TestVerifyToken_Expired(t *testing.T) {

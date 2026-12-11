@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -12,6 +14,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/roomcare/backend/internal/httpx"
 )
+
+func newSessionID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
 
 const tokenTTL = 24 * time.Hour
 
@@ -29,11 +37,13 @@ type registerOwnerRequest struct {
 	FullName         string `json:"full_name"`
 	Phone            string `json:"phone"`
 	Password         string `json:"password"`
+	DeviceName       string `json:"device_name"`
 }
 
 type loginRequest struct {
-	Phone    string `json:"phone"`
-	Password string `json:"password"`
+	Phone      string `json:"phone"`
+	Password   string `json:"password"`
+	DeviceName string `json:"device_name"`
 }
 
 type AuthResponse struct {
@@ -87,9 +97,10 @@ func (h *Handler) RegisterOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	sessionID := newSessionID()
 	err = tx.QueryRow(r.Context(),
-		`INSERT INTO users (phone, password_hash, full_name) VALUES ($1, $2, $3) RETURNING id`,
-		req.Phone, passwordHash, req.FullName,
+		`INSERT INTO users (phone, password_hash, full_name, active_session_id, last_login_at, last_login_device) VALUES ($1, $2, $3, $4, NOW(), $5) RETURNING id`,
+		req.Phone, passwordHash, req.FullName, sessionID, strings.TrimSpace(req.DeviceName),
 	).Scan(&userID)
 	if err != nil {
 		httpx.WriteError(w, http.StatusConflict, "PHONE_EXISTS", "Số điện thoại đã tồn tại")
@@ -111,7 +122,7 @@ func (h *Handler) RegisterOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := SignToken(h.jwtSecret, userID, orgID, "owner", tokenTTL)
+	token, err := SignSessionToken(h.jwtSecret, userID, orgID, "owner", sessionID, tokenTTL)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tạo phiên đăng nhập")
 		return
@@ -166,7 +177,14 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := SignToken(h.jwtSecret, userID, orgID, role, tokenTTL)
+	sessionID := newSessionID()
+	_, _ = h.db.Exec(r.Context(), `
+		UPDATE users
+		SET active_session_id = $2, last_login_at = NOW(), last_login_device = CASE WHEN $3 <> '' THEN $3 ELSE last_login_device END
+		WHERE id = $1
+	`, userID, sessionID, strings.TrimSpace(req.DeviceName))
+
+	token, err := SignSessionToken(h.jwtSecret, userID, orgID, role, sessionID, tokenTTL)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể tạo phiên đăng nhập")
 		return

@@ -10,6 +10,7 @@ import (
 
 type AdminDeviceRow struct {
 	InstallID        string `json:"install_id"`
+	DeviceID         string `json:"device_id"`
 	DeviceModel      string `json:"device_model"`
 	OSVersion        string `json:"os_version"`
 	AppVersionCode   int    `json:"app_version_code"`
@@ -17,8 +18,18 @@ type AdminDeviceRow struct {
 	NetworkType      string `json:"network_type"`
 	ScreenResolution string `json:"screen_resolution"`
 	TotalRamMB       int    `json:"total_ram_mb"`
+	AvailableRamMB   int    `json:"available_ram_mb"`
 	FreeStorageMB    int    `json:"free_storage_mb"`
 	CPUABI           string `json:"cpu_abi"`
+	Hardware         string `json:"hardware"`
+	AndroidSDK       int    `json:"android_sdk"`
+	SecurityPatch    string `json:"security_patch"`
+	BatteryLevel     int    `json:"battery_level"`
+	IsCharging       bool   `json:"is_charging"`
+	AppBuildType     string `json:"app_build_type"`
+	LocationLabel    string `json:"location_label"`
+	ClientIP         string `json:"client_ip"`
+	ISP              string `json:"isp"`
 	Timezone         string `json:"timezone"`
 	Locale           string `json:"locale"`
 	LaunchCount      int    `json:"launch_count"`
@@ -85,13 +96,15 @@ func (h *Handler) ListDevices(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.db.Query(r.Context(), `
-		SELECT install_id::text, device_model, os_version, app_version_code, app_version_name,
-		       network_type, screen_resolution, total_ram_mb, free_storage_mb, cpu_abi,
+		SELECT install_id::text, device_id, device_model, os_version, app_version_code, app_version_name,
+		       network_type, screen_resolution, total_ram_mb, available_ram_mb, free_storage_mb,
+		       cpu_abi, hardware, android_sdk, security_patch, battery_level, is_charging,
+		       app_build_type, location_label, client_ip, isp,
 		       timezone, locale, launch_count,
 		       to_char(first_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
 		       to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 		FROM app_installs
-		WHERE ($1 = '' OR device_model ILIKE '%' || $1 || '%' OR os_version ILIKE '%' || $1 || '%' OR timezone ILIKE '%' || $1 || '%')
+		WHERE ($1 = '' OR device_model ILIKE '%' || $1 || '%' OR os_version ILIKE '%' || $1 || '%' OR timezone ILIKE '%' || $1 || '%' OR location_label ILIKE '%' || $1 || '%')
 		  AND ($2 = '' OR network_type = $2)
 		  AND ($3 = 0 OR app_version_code = $3)
 		ORDER BY last_seen_at DESC
@@ -107,8 +120,10 @@ func (h *Handler) ListDevices(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var d AdminDeviceRow
 		if rows.Scan(
-			&d.InstallID, &d.DeviceModel, &d.OSVersion, &d.AppVersionCode, &d.AppVersionName,
-			&d.NetworkType, &d.ScreenResolution, &d.TotalRamMB, &d.FreeStorageMB, &d.CPUABI,
+			&d.InstallID, &d.DeviceID, &d.DeviceModel, &d.OSVersion, &d.AppVersionCode, &d.AppVersionName,
+			&d.NetworkType, &d.ScreenResolution, &d.TotalRamMB, &d.AvailableRamMB, &d.FreeStorageMB,
+			&d.CPUABI, &d.Hardware, &d.AndroidSDK, &d.SecurityPatch, &d.BatteryLevel, &d.IsCharging,
+			&d.AppBuildType, &d.LocationLabel, &d.ClientIP, &d.ISP,
 			&d.Timezone, &d.Locale, &d.LaunchCount, &d.FirstSeenAt, &d.LastSeenAt,
 		) == nil {
 			items = append(items, d)

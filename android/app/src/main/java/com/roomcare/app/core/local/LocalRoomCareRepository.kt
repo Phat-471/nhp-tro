@@ -274,12 +274,14 @@ class LocalRoomCareRepository(
         if (enableRemoteNetwork && session.serverUrl.isNotBlank()) {
             try {
                 val api = createApiForUrl(session.serverUrl)
+                val deviceName = runCatching { "${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}".trim() }.getOrDefault("")
                 val auth = api.registerOwner(
                     RegisterOwnerRequest(
                         organizationName = cleanOrg,
                         fullName = cleanName,
                         phone = cleanPhone,
-                        password = password
+                        password = password,
+                        deviceName = deviceName
                     )
                 )
                 persistRemoteAuthLocalCopy(auth, cleanPhone, password)
@@ -364,7 +366,8 @@ class LocalRoomCareRepository(
         if (enableRemoteNetwork && session.serverUrl.isNotBlank()) {
             try {
                 val api = createApiForUrl(session.serverUrl)
-                val auth = api.login(LoginRequest(phone = cleanPhone, password = password))
+                val deviceName = runCatching { "${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}".trim() }.getOrDefault("")
+                val auth = api.login(LoginRequest(phone = cleanPhone, password = password, deviceName = deviceName))
                 val permissions = auth.permissions.orEmpty().ifEmpty {
                     if (auth.role == "staff") {
                         val authedApi = createApiForUrl(session.serverUrl, auth.accessToken)

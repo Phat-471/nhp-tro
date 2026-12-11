@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.StatFs
 import android.provider.Settings
@@ -24,12 +25,20 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 data class DeviceDiagnostics(
+    val deviceId: String = "",
     val locale: String = "vi-VN",
     val networkType: String = "",
     val screenResolution: String = "",
     val totalRamMb: Int = 0,
+    val availableRamMb: Int = 0,
     val freeStorageMb: Int = 0,
     val cpuAbi: String = "",
+    val hardware: String = "",
+    val androidSdk: Int = 0,
+    val securityPatch: String = "",
+    val batteryLevel: Int = -1,
+    val isCharging: Boolean = false,
+    val appBuildType: String = "",
     val timezone: String = ""
 )
 
@@ -63,12 +72,15 @@ object AppUpdateManager {
     fun collectDeviceDiagnostics(context: Context): DeviceDiagnostics {
         val metrics = context.resources.displayMetrics
         val resolution = "${metrics.widthPixels}x${metrics.heightPixels}"
-        val totalRamMb = runCatching {
+        var totalRamMb = 0
+        var availableRamMb = 0
+        runCatching {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val memInfo = ActivityManager.MemoryInfo()
             am?.getMemoryInfo(memInfo)
-            (memInfo.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(0)
-        }.getOrDefault(0)
+            totalRamMb = (memInfo.totalMem / (1024L * 1024L)).toInt().coerceAtLeast(0)
+            availableRamMb = (memInfo.availMem / (1024L * 1024L)).toInt().coerceAtLeast(0)
+        }
         val freeStorageMb = runCatching {
             val stat = StatFs(context.filesDir.absolutePath)
             (stat.availableBytes / (1024L * 1024L)).toInt().coerceAtLeast(0)
@@ -84,16 +96,45 @@ object AppUpdateManager {
                 else -> "other"
             }
         }.getOrDefault("")
+        val deviceId = runCatching {
+            val raw = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty().trim()
+            if (raw.isBlank() || raw == "9774d56d682e549c") "" else {
+                val bytes = MessageDigest.getInstance("SHA-256").digest("dev:$raw".toByteArray(Charsets.UTF_8))
+                bytes.joinToString("") { "%02x".format(it) }.take(32)
+            }
+        }.getOrDefault("")
+        var batteryLevel = -1
+        var isCharging = false
+        runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            if (bm != null) {
+                val cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                if (cap in 0..100) batteryLevel = cap
+                isCharging = bm.isCharging
+            }
+        }
         val abi = runCatching { (Build.SUPPORTED_ABIS as Array<String>?)?.firstOrNull().orEmpty() }.getOrDefault("").take(32)
+        val hardware = runCatching { "${Build.BRAND.orEmpty()} ${Build.HARDWARE.orEmpty()}".trim() }.getOrDefault("").take(64)
+        val sdk = Build.VERSION.SDK_INT
+        val patch = runCatching { (Build.VERSION.SECURITY_PATCH as String?).orEmpty() }.getOrDefault("").take(24)
+        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
         val timezone = runCatching { TimeZone.getDefault().id }.getOrDefault("").take(48)
         val locale = runCatching { Locale.getDefault().toLanguageTag() }.getOrDefault("vi-VN").ifBlank { "vi-VN" }.take(20)
         return DeviceDiagnostics(
+            deviceId = deviceId,
             locale = locale,
             networkType = networkType,
             screenResolution = resolution,
             totalRamMb = totalRamMb,
+            availableRamMb = availableRamMb,
             freeStorageMb = freeStorageMb,
             cpuAbi = abi,
+            hardware = hardware,
+            androidSdk = sdk,
+            securityPatch = patch,
+            batteryLevel = batteryLevel,
+            isCharging = isCharging,
+            appBuildType = buildType,
             timezone = timezone
         )
     }
@@ -112,10 +153,12 @@ object AppUpdateManager {
         if (enforceHttps && !ApiClient.isHttpsUrl(cleanUrl)) return
 
         val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(80)
-        val osVersion = "Android ${Build.VERSION.RELEASE}".trim().take(40)
+        val osVersion = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})".trim().take(40)
         val diag = context?.let { collectDeviceDiagnostics(it) } ?: DeviceDiagnostics(
             locale = runCatching { Locale.getDefault().toLanguageTag() }.getOrDefault("vi-VN").ifBlank { "vi-VN" }.take(20),
             cpuAbi = runCatching { (Build.SUPPORTED_ABIS as Array<String>?)?.firstOrNull().orEmpty() }.getOrDefault("").take(32),
+            androidSdk = Build.VERSION.SDK_INT,
+            appBuildType = if (BuildConfig.DEBUG) "debug" else "release",
             timezone = runCatching { TimeZone.getDefault().id }.getOrDefault("").take(48)
         )
 
@@ -123,6 +166,7 @@ object AppUpdateManager {
             apiFactory(cleanUrl).recordTelemetry(
                 TelemetryRequest(
                     installId = installId,
+                    deviceId = diag.deviceId,
                     eventType = eventType,
                     appVersionCode = BuildConfig.VERSION_CODE,
                     appVersionName = BuildConfig.VERSION_NAME,
@@ -132,8 +176,15 @@ object AppUpdateManager {
                     networkType = diag.networkType,
                     screenResolution = diag.screenResolution,
                     totalRamMb = diag.totalRamMb,
+                    availableRamMb = diag.availableRamMb,
                     freeStorageMb = diag.freeStorageMb,
                     cpuAbi = diag.cpuAbi,
+                    hardware = diag.hardware,
+                    androidSdk = diag.androidSdk,
+                    securityPatch = diag.securityPatch,
+                    batteryLevel = diag.batteryLevel,
+                    isCharging = diag.isCharging,
+                    appBuildType = diag.appBuildType,
                     timezone = diag.timezone,
                     detail = detail.take(240)
                 )

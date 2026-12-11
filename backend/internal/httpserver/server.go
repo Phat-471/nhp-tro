@@ -75,6 +75,10 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 		mux.HandleFunc("GET /api/v1/admin/devices", appMetaHandler.RequireAdmin(appMetaHandler.ListDevices))
 		mux.HandleFunc("GET /api/v1/admin/devices/{installId}/events", appMetaHandler.RequireAdmin(appMetaHandler.ListDeviceEvents))
 		mux.HandleFunc("GET /api/v1/admin/organizations", appMetaHandler.RequireAdmin(appMetaHandler.ListOrganizations))
+		mux.HandleFunc("GET /api/v1/admin/users", appMetaHandler.RequireAdmin(appMetaHandler.ListUsers))
+		mux.HandleFunc("PATCH /api/v1/admin/users/{id}/status", appMetaHandler.RequireAdmin(appMetaHandler.UpdateUserStatus))
+		mux.HandleFunc("POST /api/v1/admin/users/{id}/force-logout", appMetaHandler.RequireAdmin(appMetaHandler.ForceLogoutUser))
+		mux.HandleFunc("POST /api/v1/admin/users/{id}/reset-password", appMetaHandler.RequireAdmin(appMetaHandler.ResetUserPassword))
 		mux.HandleFunc("GET /api/v1/admin/errors", appMetaHandler.RequireAdmin(appMetaHandler.ListErrorEvents))
 		mux.HandleFunc("GET /api/v1/admin/releases", appMetaHandler.RequireAdmin(appMetaHandler.ListReleases))
 		mux.HandleFunc("POST /api/v1/admin/releases", appMetaHandler.RequireAdmin(appMetaHandler.UpsertRelease))
@@ -120,7 +124,7 @@ func NewRouterWithOptions(logger *slog.Logger, db *pgxpool.Pool, jwtSecret, admi
 		protected.HandleFunc("POST /api/v1/expenses", billingHandler.CreateExpense)
 		protected.HandleFunc("DELETE /api/v1/expenses/{id}", billingHandler.DeleteExpense)
 
-		mux.Handle("/api/v1/", middleware.RequireAuth(jwtSecret, protected))
+		mux.Handle("/api/v1/", middleware.RequireActiveSession(jwtSecret, db, protected))
 	}
 
 	return requestLoggingMiddleware(logger, gzipMiddleware(mux))

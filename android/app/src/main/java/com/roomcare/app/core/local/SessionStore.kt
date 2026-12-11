@@ -1,6 +1,7 @@
 package com.roomcare.app.core.local
 
 import android.content.Context
+import android.provider.Settings
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -12,6 +13,7 @@ import com.roomcare.app.core.ui.BusinessException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
 import java.util.UUID
 
 private val Context.dataStore by preferencesDataStore(name = "roomcare_session")
@@ -128,13 +130,29 @@ class SessionStore(private val context: Context) {
     }
 
     suspend fun getOrCreateInstallId(): String {
+        val deterministic = deterministicInstallIdFromDevice()
         val current = context.dataStore.data.first()[Keys.INSTALL_ID].orEmpty()
+        if (deterministic != null) {
+            if (current != deterministic) {
+                context.dataStore.edit { prefs -> prefs[Keys.INSTALL_ID] = deterministic }
+            }
+            return deterministic
+        }
         if (current.isNotBlank()) return current
         val created = UUID.randomUUID().toString()
         context.dataStore.edit { prefs ->
             prefs[Keys.INSTALL_ID] = created
         }
         return created
+    }
+
+    private fun deterministicInstallIdFromDevice(): String? {
+        val raw = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull()?.trim().orEmpty()
+        if (raw.isBlank() || raw == "9774d56d682e549c") return null
+        val digest = MessageDigest.getInstance("SHA-256").digest("nhptro:$raw".toByteArray(Charsets.UTF_8))
+        return UUID.nameUUIDFromBytes(digest).toString()
     }
 
     suspend fun consumeFirstInstallFlag(): Boolean {

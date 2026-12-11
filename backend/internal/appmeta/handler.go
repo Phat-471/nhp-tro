@@ -59,6 +59,7 @@ type ReleaseDto struct {
 
 type TelemetryRequest struct {
 	InstallID        string `json:"install_id"`
+	DeviceID         string `json:"device_id"`
 	EventType        string `json:"event_type"`
 	AppVersionCode   int    `json:"app_version_code"`
 	AppVersionName   string `json:"app_version_name"`
@@ -68,8 +69,15 @@ type TelemetryRequest struct {
 	NetworkType      string `json:"network_type"`
 	ScreenResolution string `json:"screen_resolution"`
 	TotalRamMB       int    `json:"total_ram_mb"`
+	AvailableRamMB   int    `json:"available_ram_mb"`
 	FreeStorageMB    int    `json:"free_storage_mb"`
 	CPUABI           string `json:"cpu_abi"`
+	Hardware         string `json:"hardware"`
+	AndroidSDK       int    `json:"android_sdk"`
+	SecurityPatch    string `json:"security_patch"`
+	BatteryLevel     int    `json:"battery_level"`
+	IsCharging       bool   `json:"is_charging"`
+	AppBuildType     string `json:"app_build_type"`
 	Timezone         string `json:"timezone"`
 	Detail           string `json:"detail"`
 }
@@ -109,8 +117,15 @@ type DeviceDetailItem struct {
 	NetworkType      string `json:"network_type"`
 	ScreenResolution string `json:"screen_resolution"`
 	TotalRamMB       int    `json:"total_ram_mb"`
+	AvailableRamMB   int    `json:"available_ram_mb"`
 	FreeStorageMB    int    `json:"free_storage_mb"`
 	CPUABI           string `json:"cpu_abi"`
+	Hardware         string `json:"hardware"`
+	AndroidSDK       int    `json:"android_sdk"`
+	BatteryLevel     int    `json:"battery_level"`
+	IsCharging       bool   `json:"is_charging"`
+	LocationLabel    string `json:"location_label"`
+	ISP              string `json:"isp"`
 	Timezone         string `json:"timezone"`
 	Locale           string `json:"locale"`
 	LaunchCount      int    `json:"launch_count"`
@@ -174,7 +189,20 @@ func ValidateTelemetryRequest(req *TelemetryRequest) string {
 	if req.FreeStorageMB < 0 {
 		req.FreeStorageMB = 0
 	}
+	req.DeviceID = truncateRunes(strings.TrimSpace(req.DeviceID), 64)
 	req.CPUABI = truncateRunes(strings.TrimSpace(req.CPUABI), 32)
+	req.Hardware = truncateRunes(strings.TrimSpace(req.Hardware), 64)
+	req.SecurityPatch = truncateRunes(strings.TrimSpace(req.SecurityPatch), 24)
+	req.AppBuildType = truncateRunes(strings.ToLower(strings.TrimSpace(req.AppBuildType)), 16)
+	if req.AvailableRamMB < 0 {
+		req.AvailableRamMB = 0
+	}
+	if req.AndroidSDK < 0 {
+		req.AndroidSDK = 0
+	}
+	if req.BatteryLevel < -1 || req.BatteryLevel > 100 {
+		req.BatteryLevel = -1
+	}
 	req.Timezone = truncateRunes(strings.TrimSpace(req.Timezone), 48)
 	req.Detail = truncateRunes(strings.TrimSpace(req.Detail), 240)
 
@@ -322,6 +350,9 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	clientIP := clientIPKey(r)
+	locationLabel, isp := LookupIPLocation(clientIP)
+
 	tx, err := h.db.Begin(r.Context())
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Lỗi khởi tạo giao dịch")
@@ -329,13 +360,27 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
 
+	// Deduplicate by hardware device_id if the same device generated a different install_id earlier.
+	effectiveInstallID := req.InstallID
+	if req.DeviceID != "" {
+		var existingID string
+		if err := tx.QueryRow(r.Context(), `
+			SELECT install_id::text FROM app_installs WHERE device_id = $1 ORDER BY last_seen_at DESC LIMIT 1
+		`, req.DeviceID).Scan(&existingID); err == nil && existingID != "" {
+			effectiveInstallID = existingID
+		}
+	}
+
 	_, err = tx.Exec(r.Context(), `
 		INSERT INTO app_installs (
-			install_id, app_version_code, app_version_name, device_model, os_version, locale,
-			network_type, screen_resolution, total_ram_mb, free_storage_mb, cpu_abi, timezone
+			install_id, device_id, app_version_code, app_version_name, device_model, os_version, locale,
+			network_type, screen_resolution, total_ram_mb, available_ram_mb, free_storage_mb,
+			cpu_abi, hardware, android_sdk, security_patch, battery_level, is_charging,
+			app_build_type, location_label, client_ip, isp, timezone
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
 		ON CONFLICT (install_id) DO UPDATE SET
+			device_id = CASE WHEN EXCLUDED.device_id <> '' THEN EXCLUDED.device_id ELSE app_installs.device_id END,
 			app_version_code = EXCLUDED.app_version_code,
 			app_version_name = EXCLUDED.app_version_name,
 			device_model = CASE WHEN EXCLUDED.device_model <> '' THEN EXCLUDED.device_model ELSE app_installs.device_model END,
@@ -344,13 +389,25 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 			network_type = CASE WHEN EXCLUDED.network_type <> '' THEN EXCLUDED.network_type ELSE app_installs.network_type END,
 			screen_resolution = CASE WHEN EXCLUDED.screen_resolution <> '' THEN EXCLUDED.screen_resolution ELSE app_installs.screen_resolution END,
 			total_ram_mb = CASE WHEN EXCLUDED.total_ram_mb > 0 THEN EXCLUDED.total_ram_mb ELSE app_installs.total_ram_mb END,
+			available_ram_mb = CASE WHEN EXCLUDED.available_ram_mb > 0 THEN EXCLUDED.available_ram_mb ELSE app_installs.available_ram_mb END,
 			free_storage_mb = CASE WHEN EXCLUDED.free_storage_mb > 0 THEN EXCLUDED.free_storage_mb ELSE app_installs.free_storage_mb END,
 			cpu_abi = CASE WHEN EXCLUDED.cpu_abi <> '' THEN EXCLUDED.cpu_abi ELSE app_installs.cpu_abi END,
+			hardware = CASE WHEN EXCLUDED.hardware <> '' THEN EXCLUDED.hardware ELSE app_installs.hardware END,
+			android_sdk = CASE WHEN EXCLUDED.android_sdk > 0 THEN EXCLUDED.android_sdk ELSE app_installs.android_sdk END,
+			security_patch = CASE WHEN EXCLUDED.security_patch <> '' THEN EXCLUDED.security_patch ELSE app_installs.security_patch END,
+			battery_level = CASE WHEN EXCLUDED.battery_level >= 0 THEN EXCLUDED.battery_level ELSE app_installs.battery_level END,
+			is_charging = EXCLUDED.is_charging,
+			app_build_type = CASE WHEN EXCLUDED.app_build_type <> '' THEN EXCLUDED.app_build_type ELSE app_installs.app_build_type END,
+			location_label = CASE WHEN EXCLUDED.location_label <> '' THEN EXCLUDED.location_label ELSE app_installs.location_label END,
+			client_ip = CASE WHEN EXCLUDED.client_ip <> '' THEN EXCLUDED.client_ip ELSE app_installs.client_ip END,
+			isp = CASE WHEN EXCLUDED.isp <> '' THEN EXCLUDED.isp ELSE app_installs.isp END,
 			timezone = CASE WHEN EXCLUDED.timezone <> '' THEN EXCLUDED.timezone ELSE app_installs.timezone END,
 			last_seen_at = NOW(),
-			launch_count = app_installs.launch_count + CASE WHEN $13 = 'app_open' THEN 1 ELSE 0 END
-	`, req.InstallID, req.AppVersionCode, req.AppVersionName, req.DeviceModel, req.OSVersion, req.Locale,
-		req.NetworkType, req.ScreenResolution, req.TotalRamMB, req.FreeStorageMB, req.CPUABI, req.Timezone, req.EventType)
+			launch_count = app_installs.launch_count + CASE WHEN $24 = 'app_open' THEN 1 ELSE 0 END
+	`, effectiveInstallID, req.DeviceID, req.AppVersionCode, req.AppVersionName, req.DeviceModel, req.OSVersion, req.Locale,
+		req.NetworkType, req.ScreenResolution, req.TotalRamMB, req.AvailableRamMB, req.FreeStorageMB,
+		req.CPUABI, req.Hardware, req.AndroidSDK, req.SecurityPatch, req.BatteryLevel, req.IsCharging,
+		req.AppBuildType, locationLabel, clientIP, isp, req.Timezone, req.EventType)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể ghi nhận thiết bị")
 		return
@@ -359,7 +416,7 @@ func (h *Handler) RecordTelemetry(w http.ResponseWriter, r *http.Request) {
 	_, err = tx.Exec(r.Context(), `
 		INSERT INTO app_events (install_id, event_type, app_version_code, detail)
 		VALUES ($1, $2, $3, $4)
-	`, req.InstallID, req.EventType, req.AppVersionCode, req.Detail)
+	`, effectiveInstallID, req.EventType, req.AppVersionCode, req.Detail)
 	if err != nil {
 		httpx.WriteError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Không thể ghi nhận sự kiện")
 		return
@@ -469,7 +526,8 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 
 	riRows, err := h.db.Query(r.Context(), `
 		SELECT device_model, os_version, app_version_name, network_type, screen_resolution,
-		       total_ram_mb, free_storage_mb, cpu_abi, timezone, locale, launch_count,
+		       total_ram_mb, available_ram_mb, free_storage_mb, cpu_abi, hardware, android_sdk,
+		       battery_level, is_charging, location_label, isp, timezone, locale, launch_count,
 		       to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 		FROM app_installs
 		ORDER BY last_seen_at DESC
@@ -481,9 +539,10 @@ func (h *Handler) AdminOverview(w http.ResponseWriter, r *http.Request) {
 			var item DeviceDetailItem
 			if riRows.Scan(
 				&item.DeviceModel, &item.OSVersion, &item.AppVersionName,
-				&item.NetworkType, &item.ScreenResolution, &item.TotalRamMB,
-				&item.FreeStorageMB, &item.CPUABI, &item.Timezone,
-				&item.Locale, &item.LaunchCount, &item.LastSeenAt,
+				&item.NetworkType, &item.ScreenResolution, &item.TotalRamMB, &item.AvailableRamMB,
+				&item.FreeStorageMB, &item.CPUABI, &item.Hardware, &item.AndroidSDK,
+				&item.BatteryLevel, &item.IsCharging, &item.LocationLabel, &item.ISP,
+				&item.Timezone, &item.Locale, &item.LaunchCount, &item.LastSeenAt,
 			) == nil {
 				stats.RecentInstalls = append(stats.RecentInstalls, item)
 			}

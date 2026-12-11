@@ -22,14 +22,16 @@ import java.util.concurrent.TimeUnit
 
 data class LoginRequest(
     val phone: String,
-    val password: String
+    val password: String,
+    @SerializedName("device_name") val deviceName: String = ""
 )
 
 data class RegisterOwnerRequest(
     @SerializedName("organization_name") val organizationName: String,
     @SerializedName("full_name") val fullName: String,
     val phone: String,
-    val password: String
+    val password: String,
+    @SerializedName("device_name") val deviceName: String = ""
 )
 
 data class AuthResponse(
@@ -343,6 +345,7 @@ data class AppVersionResponse(
 
 data class TelemetryRequest(
     @SerializedName("install_id") val installId: String,
+    @SerializedName("device_id") val deviceId: String = "",
     @SerializedName("event_type") val eventType: String,
     @SerializedName("app_version_code") val appVersionCode: Int,
     @SerializedName("app_version_name") val appVersionName: String,
@@ -352,8 +355,15 @@ data class TelemetryRequest(
     @SerializedName("network_type") val networkType: String = "",
     @SerializedName("screen_resolution") val screenResolution: String = "",
     @SerializedName("total_ram_mb") val totalRamMb: Int = 0,
+    @SerializedName("available_ram_mb") val availableRamMb: Int = 0,
     @SerializedName("free_storage_mb") val freeStorageMb: Int = 0,
     @SerializedName("cpu_abi") val cpuAbi: String = "",
+    val hardware: String = "",
+    @SerializedName("android_sdk") val androidSdk: Int = 0,
+    @SerializedName("security_patch") val securityPatch: String = "",
+    @SerializedName("battery_level") val batteryLevel: Int = -1,
+    @SerializedName("is_charging") val isCharging: Boolean = false,
+    @SerializedName("app_build_type") val appBuildType: String = "",
     val timezone: String = "",
     val detail: String = ""
 )

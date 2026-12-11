@@ -181,6 +181,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/></svg>
           Tổ chức &amp; Nhà trọ
         </button>
+        <button class="nav-btn" data-tab="users" onclick="switchTab('users')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          Người dùng &amp; Tài khoản
+        </button>
         <button class="nav-btn" data-tab="devices" onclick="switchTab('devices')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
           Thiết bị &amp; Telemetry
@@ -270,7 +274,7 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Mạng</th><th>Màn hình</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối</th></tr></thead>
+                <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Vị trí / Mạng</th><th>Màn hình / Pin</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối</th></tr></thead>
                 <tbody id="ovDevBody"></tbody>
               </table>
             </div>
@@ -300,6 +304,35 @@
           </div>
         </section>
 
+        <!-- TAB: USERS -->
+        <section id="tab-users" class="hidden">
+          <div class="card">
+            <div class="toolbar">
+              <input id="usrSearch" class="input" placeholder="Tìm theo tên hoặc SĐT..." onkeydown="if(event.key==='Enter'){usrPage=1;loadUsers()}" />
+              <select id="usrRole" class="select" onchange="usrPage=1;loadUsers()">
+                <option value="">Tất cả vai trò</option>
+                <option value="owner">Chủ trọ</option>
+                <option value="staff">Nhân viên</option>
+                <option value="tenant">Người thuê</option>
+              </select>
+              <button class="btn btn--primary" onclick="usrPage=1;loadUsers()">Tìm kiếm</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Người dùng / SĐT</th><th>Vai trò</th><th>Khu trọ / Tổ chức</th><th>Thiết bị đăng nhập</th><th>Phiên</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+                <tbody id="usrBody"></tbody>
+              </table>
+            </div>
+            <div class="pager">
+              <span id="usrPagerInfo"></span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn--sec btn--sm" onclick="if(usrPage>1){usrPage--;loadUsers()}">Trước</button>
+                <button class="btn btn--sec btn--sm" onclick="if(usrPage*20<usrTotal){usrPage++;loadUsers()}">Sau</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- TAB: DEVICES -->
         <section id="tab-devices" class="hidden">
           <div class="card">
@@ -318,7 +351,7 @@
             </div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Mạng</th><th>Màn hình</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối (UTC)</th></tr></thead>
+                <thead><tr><th>Thiết bị / OS</th><th>App</th><th>Vị trí / Mạng</th><th>Màn hình / Pin</th><th>RAM / Trống</th><th>CPU / Múi giờ</th><th>Mở app</th><th>Hoạt động cuối (UTC)</th></tr></thead>
                 <tbody id="devListBody"></tbody>
               </table>
             </div>
@@ -443,6 +476,7 @@
     let currentTab = "overview";
     let currentDays = 14;
     let orgPage = 1, orgTotal = 0;
+    let usrPage = 1, usrTotal = 0;
     let devPage = 1, devTotal = 0, lastDevices = [];
     let errPage = 1;
     let idleTimer = null;
@@ -506,6 +540,7 @@
     const TAB_TITLES = {
       overview: "Tổng quan hệ thống",
       orgs: "Tổ chức & Nhà trọ",
+      users: "Người dùng & Tài khoản",
       devices: "Thiết bị & Telemetry",
       errors: "Nhật ký sự cố",
       releases: "Phát hành APK & OTA"
@@ -515,7 +550,7 @@
       currentTab = tab;
       document.getElementById("pageTitle").textContent = TAB_TITLES[tab] || "Admin";
       document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("nav-btn--active", b.dataset.tab === tab));
-      ["overview", "orgs", "devices", "errors", "releases"].forEach(id => {
+      ["overview", "orgs", "users", "devices", "errors", "releases"].forEach(id => {
         document.getElementById("tab-" + id).classList.toggle("hidden", id !== tab);
       });
       document.getElementById("daysFilter").classList.toggle("hidden", tab !== "overview");
@@ -532,6 +567,7 @@
     function refreshCurrentTab() {
       if (currentTab === "overview") return loadOverview();
       if (currentTab === "orgs") return loadOrgs();
+      if (currentTab === "users") return loadUsers();
       if (currentTab === "devices") return loadDevices();
       if (currentTab === "errors") return loadErrors();
       if (currentTab === "releases") return Promise.all([loadReleases(), loadApkFiles()]);
@@ -615,7 +651,53 @@
     function renderDeviceRowReadonly(i) {
       const ram = i.total_ram_mb > 0 ? (i.total_ram_mb / 1024).toFixed(1) + "GB" : "-";
       const freeGb = i.free_storage_mb > 0 ? (i.free_storage_mb / 1024).toFixed(1) + "GB" : "-";
-      return `<tr><td><strong>${esc(i.device_model || "-")}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(i.os_version)}</div></td><td class="mono">${esc(i.app_version_name)}</td><td>${netBadge(i.network_type)}</td><td class="mono">${esc(i.screen_resolution || "-")}</td><td class="mono">${ram} / ${freeGb}</td><td><span class="mono">${esc(i.cpu_abi || "-")}</span><div style="font-size:11.5px;color:var(--muted)">${esc(i.timezone || i.locale)}</div></td><td class="mono">${i.launch_count}</td><td class="mono" style="font-size:12px;">${esc(i.last_seen_at)}</td></tr>`;
+      const bat = i.battery_level >= 0 ? (i.battery_level + "%" + (i.is_charging ? " ⚡" : "")) : "-";
+      const loc = i.location_label ? esc(i.location_label) : "<span style='color:var(--muted)'>-</span>";
+      return `<tr><td><strong>${esc(i.device_model || "-")}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(i.os_version)}</div></td><td class="mono">${esc(i.app_version_name)}</td><td><div>${loc}</div><div style="margin-top:2px;">${netBadge(i.network_type)}</div></td><td class="mono">${esc(i.screen_resolution || "-")}<div style="font-size:11.5px;color:var(--muted)">Pin: ${bat}</div></td><td class="mono">${ram} / ${freeGb}</td><td><span class="mono">${esc(i.cpu_abi || "-")}</span><div style="font-size:11.5px;color:var(--muted)">${esc(i.timezone || i.locale)}</div></td><td class="mono">${i.launch_count}</td><td class="mono" style="font-size:12px;">${esc(i.last_seen_at)}</td></tr>`;
+    }
+
+    async function loadUsers() {
+      const q = encodeURIComponent(document.getElementById("usrSearch").value.trim());
+      const role = encodeURIComponent(document.getElementById("usrRole").value);
+      const res = await api(`/api/v1/admin/users?q=${q}&role=${role}&page=${usrPage}&limit=20`);
+      usrTotal = res.total || 0;
+      document.getElementById("usrBody").innerHTML = (res.items || []).map(u => {
+        const roleMap = { owner: "Chủ trọ", staff: "Nhân viên", tenant: "Người thuê" };
+        return `<tr>
+          <td><strong>${esc(u.full_name)}</strong><div class="mono" style="font-size:11.5px;color:var(--muted)">${esc(u.phone)}</div></td>
+          <td><span class="badge badge--blue">${esc(roleMap[u.role] || u.role || "-")}</span></td>
+          <td>${esc(u.org_name || "-")}</td>
+          <td><div>${esc(u.last_login_device || "-")}</div><div class="mono" style="font-size:11px;color:var(--muted)">${esc(u.last_login_at || "")}</div></td>
+          <td>${u.has_active_session ? "<span class='badge badge--ok'>Đang online</span>" : "<span class='badge badge--slate'>Offline</span>"}</td>
+          <td>${u.is_active ? "<span class='badge badge--ok'>Hoạt động</span>" : "<span class='badge badge--err'>Đã khóa</span>"}</td>
+          <td style="white-space:nowrap;">
+            <button class="btn btn--sec btn--sm" onclick="toggleUserStatus('${esc(u.id)}',${!u.is_active})">${u.is_active ? "Khóa" : "Mở"}</button>
+            <button class="btn btn--sec btn--sm" onclick="forceLogoutUser('${esc(u.id)}')">Đăng xuất</button>
+            <button class="btn btn--danger btn--sm" onclick="resetUserPassword('${esc(u.id)}','${esc(u.phone)}')">Đổi MK</button>
+          </td>
+        </tr>`;
+      }).join("") || "<tr><td colspan='7' style='color:var(--muted)'>Không tìm thấy người dùng</td></tr>";
+      document.getElementById("usrPagerInfo").textContent = `Trang ${usrPage} · Tổng ${usrTotal} tài khoản`;
+    }
+
+    async function toggleUserStatus(id, active) {
+      if (!confirm((active ? "Mở khóa" : "Khóa") + " tài khoản này?")) return;
+      await api("/api/v1/admin/users/" + encodeURIComponent(id) + "/status", { method: "PATCH", body: JSON.stringify({ is_active: active }) });
+      await loadUsers();
+    }
+
+    async function forceLogoutUser(id) {
+      if (!confirm("Buộc đăng xuất phiên đang hoạt động của tài khoản này?")) return;
+      await api("/api/v1/admin/users/" + encodeURIComponent(id) + "/force-logout", { method: "POST" });
+      await loadUsers();
+    }
+
+    async function resetUserPassword(id, phone) {
+      const pw = prompt("Nhập mật khẩu mới (>= 6 ký tự) cho SĐT " + phone + ":");
+      if (!pw) return;
+      await api("/api/v1/admin/users/" + encodeURIComponent(id) + "/reset-password", { method: "POST", body: JSON.stringify({ new_password: pw }) });
+      alert("Đã đặt lại mật khẩu và đăng xuất thiết bị cũ.");
+      await loadUsers();
     }
 
     async function loadOrgs() {
@@ -639,7 +721,9 @@
       document.getElementById("devListBody").innerHTML = lastDevices.map((d, idx) => {
         const ram = d.total_ram_mb > 0 ? (d.total_ram_mb / 1024).toFixed(1) + "GB" : "-";
         const freeGb = d.free_storage_mb > 0 ? (d.free_storage_mb / 1024).toFixed(1) + "GB" : "-";
-        return `<tr class="clickable" onclick="openDeviceDrawer(${idx})"><td><strong>${esc(d.device_model || "-")}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(d.os_version)}</div></td><td class="mono">${esc(d.app_version_name)} (${d.app_version_code})</td><td>${netBadge(d.network_type)}</td><td class="mono">${esc(d.screen_resolution || "-")}</td><td class="mono">${ram} / ${freeGb}</td><td><span class="mono">${esc(d.cpu_abi || "-")}</span><div style="font-size:11.5px;color:var(--muted)">${esc(d.timezone || d.locale)}</div></td><td class="mono">${d.launch_count}</td><td class="mono" style="font-size:12px;">${esc(d.last_seen_at)}</td></tr>`;
+        const bat = d.battery_level >= 0 ? (d.battery_level + "%" + (d.is_charging ? " ⚡" : "")) : "-";
+        const loc = d.location_label ? esc(d.location_label) : "-";
+        return `<tr class="clickable" onclick="openDeviceDrawer(${idx})"><td><strong>${esc(d.device_model || "-")}</strong><div style="font-size:11.5px;color:var(--muted)">${esc(d.os_version)}</div></td><td class="mono">${esc(d.app_version_name)} (${d.app_version_code})</td><td><div>${loc}</div><div style="margin-top:2px;">${netBadge(d.network_type)}</div></td><td class="mono">${esc(d.screen_resolution || "-")}<div style="font-size:11.5px;color:var(--muted)">Pin: ${bat}</div></td><td class="mono">${ram} / ${freeGb}</td><td><span class="mono">${esc(d.cpu_abi || "-")}</span><div style="font-size:11.5px;color:var(--muted)">${esc(d.timezone || d.locale)}</div></td><td class="mono">${d.launch_count}</td><td class="mono" style="font-size:12px;">${esc(d.last_seen_at)}</td></tr>`;
       }).join("") || "<tr><td colspan='8' style='color:var(--muted)'>Không có thiết bị phù hợp</td></tr>";
       document.getElementById("devPagerInfo").textContent = `Trang ${devPage} · Tổng ${devTotal} thiết bị (bấm vào dòng để xem timeline)`;
     }
@@ -660,11 +744,13 @@
       if (!d) return;
       document.getElementById("drawerTitle").textContent = (d.device_model || "Thiết bị") + " · " + d.os_version;
       document.getElementById("drawerSpecs").innerHTML = `
-        <div><span style="color:var(--muted)">Install ID:</span><div class="mono">${esc(d.install_id)}</div></div>
-        <div><span style="color:var(--muted)">Phiên bản App:</span><div class="mono">${esc(d.app_version_name)} (${d.app_version_code})</div></div>
+        <div><span style="color:var(--muted)">Install / Device ID:</span><div class="mono">${esc(d.install_id)}</div><div class="mono" style="font-size:11px;color:var(--muted)">${esc(d.device_id || "-")}</div></div>
+        <div><span style="color:var(--muted)">Phiên bản App:</span><div class="mono">${esc(d.app_version_name)} (${d.app_version_code}) · ${esc(d.app_build_type || "-")}</div></div>
+        <div><span style="color:var(--muted)">Vị trí / IP / ISP:</span><div>${esc(d.location_label || "-")}</div><div class="mono" style="font-size:11px;color:var(--muted)">${esc(d.client_ip || "-")} · ${esc(d.isp || "-")}</div></div>
+        <div><span style="color:var(--muted)">Phần cứng / SDK:</span><div class="mono">${esc(d.hardware || "-")} · SDK ${d.android_sdk || "-"}</div><div class="mono" style="font-size:11px;color:var(--muted)">Patch: ${esc(d.security_patch || "-")}</div></div>
         <div><span style="color:var(--muted)">Màn hình / CPU:</span><div class="mono">${esc(d.screen_resolution || "-")} · ${esc(d.cpu_abi || "-")}</div></div>
-        <div><span style="color:var(--muted)">RAM / Trống:</span><div class="mono">${d.total_ram_mb}MB / ${d.free_storage_mb}MB</div></div>
-        <div><span style="color:var(--muted)">Mạng / Ngôn ngữ:</span><div>${esc(d.network_type || "-")} · ${esc(d.locale)}</div></div>
+        <div><span style="color:var(--muted)">RAM khả dụng / Tổng / Trống:</span><div class="mono">${d.available_ram_mb}MB / ${d.total_ram_mb}MB / ${d.free_storage_mb}MB</div></div>
+        <div><span style="color:var(--muted)">Pin / Mạng:</span><div>${d.battery_level >= 0 ? d.battery_level + "%" + (d.is_charging ? " (Đang sạc)" : "") : "-"} · ${esc(d.network_type || "-")}</div></div>
         <div><span style="color:var(--muted)">Múi giờ / Mở app:</span><div class="mono">${esc(d.timezone || "-")} · ${d.launch_count} lần</div></div>`;
       document.getElementById("drawerEvents").innerHTML = "<tr><td colspan='4' style='color:var(--muted)'>Đang tải...</td></tr>";
       document.getElementById("deviceDrawer").classList.remove("hidden");

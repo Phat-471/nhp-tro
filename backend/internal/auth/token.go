@@ -20,6 +20,7 @@ type Claims struct {
 	UserID         string `json:"sub"`
 	OrganizationID string `json:"org_id"`
 	Role           string `json:"role"`
+	SessionID      string `json:"sid,omitempty"`
 	IssuedAt       int64  `json:"iat"`
 	ExpiresAt      int64  `json:"exp"`
 }
@@ -31,11 +32,17 @@ type jwtHeader struct {
 
 // SignToken creates an HS256 JWT token using the provided secret and TTL.
 func SignToken(secret string, userID, orgID, role string, ttl time.Duration) (string, error) {
+	return SignSessionToken(secret, userID, orgID, role, "", ttl)
+}
+
+// SignSessionToken creates an HS256 JWT token bound to a single-device session ID.
+func SignSessionToken(secret string, userID, orgID, role, sessionID string, ttl time.Duration) (string, error) {
 	now := time.Now().UTC()
 	claims := Claims{
 		UserID:         userID,
 		OrganizationID: orgID,
 		Role:           role,
+		SessionID:      sessionID,
 		IssuedAt:       now.Unix(),
 		ExpiresAt:      now.Add(ttl).Unix(),
 	}
